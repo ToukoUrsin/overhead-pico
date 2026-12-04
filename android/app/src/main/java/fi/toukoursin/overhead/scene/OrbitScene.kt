@@ -77,6 +77,9 @@ fun toScene(x: Double, y: Double, z: Double, out: FloatArray, o: Int) {
 private const val ALT_K = 0.25
 
 class OrbitScene(private val context: Context, private val state: AppState) {
+    /** Rise / highest / set labels and the pass card, attached to the sky by the stage. */
+    var passLabels: List<Entity?> = emptyList()
+    var passPanel: Entity? = null
     val root = Entity().apply { setName("overhead-root") }
     private val head = Entity().apply {
         components[AnchorComponent::class.java] = AnchorComponent(AnchorTarget.createCameraTarget(), AnchorComponent.TrackingMode.ONCE)
@@ -103,6 +106,8 @@ class OrbitScene(private val context: Context, private val state: AppState) {
 
     /** Sky dome (centred on the user's head). */
     val sky = Entity().apply { setName("sky") }
+    /** Always-enabled twin of [sky] for UI attachments (attachments under a disabled parent never show). */
+    val skyUi = Entity().apply { setName("skyUi") }
     private lateinit var horizon: Meshes.LineStrip
     private lateinit var arc: Meshes.Ribbon
     private lateinit var arcEntity: ModelEntity
@@ -117,6 +122,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         root.addChild(head)
         root.addChild(deck)
         root.addChild(sky)
+        root.addChild(skyUi)
         deck.addChild(spin)
         spin.addChild(earthSys)
         earthSys.scaleTo(GLOBE_RADIUS_M)
@@ -234,7 +240,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val n = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-3f)
         deck.place(Vector3(p.x + fx / n * dist, p.y - 0.14f, p.z + fz / n * dist))
         deck.turn(yawQuat(headYaw))
-        sky.place(Vector3(p.x, p.y, p.z))
+        sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z))
         placed = true
         return true
     }
@@ -244,7 +250,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         headPos = Vector3(0f, 1.6f, 0f); headYaw = 0f
         deck.place(Vector3(0f, 1.46f, -1.0f)); deck.turn(yawQuat(0f))
         Log.i(TAG, "place default")
-        sky.place(headPos)
+        sky.place(headPos); skyUi.place(headPos)
         placed = true
     }
 
@@ -363,8 +369,23 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             side[i * 3] = sx; side[i * 3 + 1] = sy; side[i * 3 + 2] = sz
         }
         arc.update(p, side, n, 0.035f)
-        sky.turn(yawQuat(headYaw))
+        sky.turn(yawQuat(headYaw)); skyUi.turn(yawQuat(headYaw))
         sky.enabled = true
+        if (n > 0) {
+            var top = 0
+            for (i in pts.indices) if (pts[i].elDeg > pts[top].elDeg) top = i
+            for ((k, idx) in listOf(0, top, n - 1).withIndex()) {
+                val e = passLabels.getOrNull(k) ?: continue
+                val x = p[idx * 3] * 0.96f; val y = p[idx * 3 + 1] + 0.30f; val z = p[idx * 3 + 2] * 0.96f
+                e.place(Vector3(x, y, z)); e.turn(yawQuat(atan2(-x, -z)))
+            }
+            passPanel?.let { e ->
+                val a = pts[top].azDeg * PI / 180
+                val r = 1.5f
+                val x = (r * sin(a)).toFloat(); val z = (-r * cos(a)).toFloat()
+                e.place(Vector3(x, -0.05f, z)); e.turn(yawQuat(atan2(-x, -z)))
+            }
+        }
         if (n > 0) passMarker.place(Vector3(p[0], p[1], p[2]))
     }
 

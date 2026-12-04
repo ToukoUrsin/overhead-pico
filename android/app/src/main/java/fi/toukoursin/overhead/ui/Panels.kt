@@ -142,6 +142,11 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
             state.agentError?.let { Body("Agent unavailable: " + it.take(160), Ink.accent, 14) }
             if (state.answer.isNotEmpty()) Body(state.answer, Ink.ink, 17)
+            state.skyPass?.let { p ->
+                val a = ((p.tcaAzDeg % 360) + 360) % 360
+                val where = when { a < 45 || a >= 315 -> "ahead of you"; a < 135 -> "to your right"; a < 225 -> "behind you"; else -> "to your left" }
+                Body("The pass is drawn on the sky around you: look " + where + " (" + Astro.compass(p.tcaAzDeg) + ").", Ink.accent, 14)
+            }
         }
     }
 }
@@ -241,6 +246,25 @@ fun TimePanel(state: AppState) {
 fun SkyLabel(text: String) {
     Text(text, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Light,
         modifier = Modifier.background(Color(0x66000000), RoundedCornerShape(999.dp)).padding(horizontal = 18.dp, vertical = 6.dp))
+}
+
+/** Small tag on the sky dome at the rise, highest point and set of the drawn pass. */
+@Composable
+fun PassTag(state: AppState, which: String) {
+    val p = state.skyPass ?: return
+    val tz = state.observer.tz
+    val (label, sub) = when (which) {
+        "aos" -> "Rises " + fmtTime(p.aosJd, tz, "HH:mm") to Astro.compass(p.aosAzDeg)
+        "tca" -> "Highest " + fmtTime(p.tcaJd, tz, "HH:mm") to (p.maxElDeg.roundToInt().toString() + "° up · " + Astro.compass(p.tcaAzDeg))
+        else -> "Sets " + fmtTime(p.losJd, tz, "HH:mm") to Astro.compass(p.losAzDeg)
+    }
+    Column(
+        modifier = Modifier.background(Ink.paper, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+        Text(sub, color = Ink.soft, fontSize = 18.sp)
+    }
 }
 
 @Composable

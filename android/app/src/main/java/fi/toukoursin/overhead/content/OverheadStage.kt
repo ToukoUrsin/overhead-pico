@@ -38,10 +38,12 @@ import fi.toukoursin.overhead.orbit.SatGroup
 import fi.toukoursin.overhead.scene.OrbitScene
 import fi.toukoursin.overhead.scene.SKY_RADIUS_M
 import fi.toukoursin.overhead.scene.place
+import fi.toukoursin.overhead.scene.scaleTo
 import fi.toukoursin.overhead.scene.turn
 import fi.toukoursin.overhead.scene.yawQuat
 import fi.toukoursin.overhead.ui.AskPanel
 import fi.toukoursin.overhead.ui.PassPanel
+import fi.toukoursin.overhead.ui.PassTag
 import fi.toukoursin.overhead.ui.SatPanel
 import fi.toukoursin.overhead.ui.SkyLabel
 import fi.toukoursin.overhead.ui.TimePanel
@@ -251,20 +253,25 @@ fun OverheadStage() {
                 AttachmentPanel("time") { PicoTheme { TimePanel(state) } }
                 AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) }) } }
                 for (c in listOf("N", "E", "S", "W")) AttachmentPanel("sky-" + c) { PicoTheme { SkyLabel(c) } }
+                for (k in listOf("aos", "tca", "los")) AttachmentPanel("sky-" + k) { PicoTheme { PassTag(state, k) } }
             },
             update = { _, attachments ->
                 val sc = scene
-                if (sc != null) attachments.entity("pass")?.let { it.enabled = state.skyPass != null }
+                if (sc != null) {
+                    val on = state.skyPass != null
+                    for (id in listOf("pass", "sky-N", "sky-E", "sky-S", "sky-W", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on }
+                }
             },
         ) { content, attachments ->
             val sc = OrbitScene(context, state)
             sc.build()
             content.addEntity(sc.root)
-            fun put(id: String, parent: Entity, x: Float, y: Float, z: Float, yawDeg: Float) {
+            fun put(id: String, parent: Entity, x: Float, y: Float, z: Float, yawDeg: Float, s: Float = 1f) {
                 attachments.entity(id)?.let { e ->
                     parent.addChild(e)
                     e.place(Vector3(x, y, z))
                     e.turn(yawQuat((yawDeg * PI / 180).toFloat()))
+                    if (s != 1f) e.scaleTo(s)
                 }
             }
             put("ask", sc.deck, -0.52f, 0.10f, 0.10f, 26f)
@@ -272,12 +279,15 @@ fun OverheadStage() {
             put("sat", sc.deck, 0.50f, 0.10f, 0.10f, -26f)
             put("verified", sc.deck, 0.50f, -0.32f, 0.10f, -26f)
             put("time", sc.deck, 0f, -0.33f, 0.14f, 0f)
-            put("pass", sc.sky, 0f, 0.45f, -SKY_RADIUS_M + 0.3f, 0f)
+            put("pass", sc.skyUi, 0f, 0.45f, -SKY_RADIUS_M + 0.3f, 0f, 1.7f)
             val r = SKY_RADIUS_M - 0.05f
-            put("sky-N", sc.sky, 0f, -0.15f, -r, 0f)
-            put("sky-E", sc.sky, r, -0.15f, 0f, -90f)
-            put("sky-S", sc.sky, 0f, -0.15f, r, 180f)
-            put("sky-W", sc.sky, -r, -0.15f, 0f, 90f)
+            put("sky-N", sc.skyUi, 0f, -0.15f, -r, 0f, 2.2f)
+            put("sky-E", sc.skyUi, r, -0.15f, 0f, -90f, 2.2f)
+            put("sky-S", sc.skyUi, 0f, -0.15f, r, 180f, 2.2f)
+            put("sky-W", sc.skyUi, -r, -0.15f, 0f, 90f, 2.2f)
+            for (k in listOf("aos", "tca", "los")) put("sky-" + k, sc.skyUi, 0f, 0f, -r, 0f, 2.4f)
+            sc.passLabels = listOf("aos", "tca", "los").map { attachments.entity("sky-" + it) }
+            sc.passPanel = attachments.entity("pass")
             scene = sc
         }
     }

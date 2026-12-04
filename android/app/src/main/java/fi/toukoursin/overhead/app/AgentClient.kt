@@ -28,7 +28,7 @@ object AgentClient {
         withContext(Dispatchers.IO) {
             val body = JSONObject()
                 .put("question", question)
-                .put("observer", JSONObject().put("name", obs.name).put("lat", obs.latDeg).put("lon", obs.lonDeg))
+                .put("observer", JSONObject().put("name", obs.name).put("lat", obs.latDeg).put("lon", obs.lonDeg).put("tz", obs.tz))
                 .put("sim_time", Instant.ofEpochMilli(simMs).toString())
                 .put("selected", selected ?: JSONObject.NULL)
                 .put("history", JSONArray(history.takeLast(3).map { JSONObject().put("q", it.first).put("a", it.second) }))
