@@ -25,6 +25,7 @@ CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=jso
 UA = {"User-Agent": "overhead-demo/1.0 (hackathon project)"}
 MODEL = os.environ.get("AGENT_MODEL", "gpt-6-luna")
 RELAY = os.environ.get("RELAY_BASE_URL", "https://hk-llm-relay.fly.dev/v1")
+CELESTRAK_ONE = "https://celestrak.org/NORAD/elements/gp.php?CATNR=%d&FORMAT=json"
 TTL_S = 2 * 3600  # CelesTrak updates GP data about every 2 hours
 
 ts = load.timescale()
@@ -65,8 +66,9 @@ def jd_of(epoch: str) -> float:
 
 
 class Catalog:
-    def __init__(self, rows, fetched: str, source: str):
-        self.rows, self.fetched, self.source = rows, fetched, source
+    def __init__(self, rows, fetched: str, source: str, snapshot: bool = False):
+        self.rows, self.fetched, self.source, self.snapshot = rows, fetched, source, snapshot
+        self._fresh = {}  # norad -> time of a per-satellite refresh while serving the snapshot
         self.recs, self.groups = [], []
         for r in rows:
             s = Satrec()
@@ -79,9 +81,26 @@ class Catalog:
         self._sky = {}
 
     def sat(self, i) -> EarthSatellite:
+        if self.snapshot: self._refresh_one(i)
         if i not in self._sky:
             self._sky[i] = EarthSatellite.from_satrec(self.recs[i], ts)
         return self._sky[i]
+
+    def _refresh_one(self, i):
+        """While the bundled snapshot is served (CelesTrak answers 403 for a repeat GROUP=active download within its
+        2-hour update cycle, and a restarted machine has lost its copy), fetch this one satellite's current elements."""
+        norad = int(self.rows[i]["NORAD_CAT_ID"])
+        if time.time() - self._fresh.get(norad, 0) < TTL_S or os.environ.get("OVERHEAD_OFFLINE"): return
+        self._fresh[norad] = time.time()
+        try:
+            r = httpx.get(CELESTRAK_ONE % norad, headers=UA, timeout=10)
+            r.raise_for_status()
+            row = r.json()[0]
+            s = Satrec(); omm.initialize(s, row)
+            self.rows[i], self.recs[i] = row, s
+            self._sky.pop(i, None)
+        except Exception as e:
+            print("celestrak single fetch failed:", norad, e, flush=True)
 
     def csv(self) -> str:
         out = ["# CelesTrak GP data, GROUP=active, fetched " + self.fetched + " from " + self.source]
@@ -117,7 +136,10 @@ def catalog() -> Catalog:
             if _cat is None:
                 snap = json.load(open(os.path.join(HERE, "data", "active.json")))
                 fetched = open(os.path.join(HERE, "data", "active.fetched")).read().strip()
-                _cat = Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK)
+                _cat = Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK, snapshot=True)
+            _cat_at = time.time() - TTL_S + 600  # try the full catalogue again in 10 minutes
+            _csv_cache = None
+            return _cat
         _cat_at = time.time()
         _csv_cache = None
         return _cat

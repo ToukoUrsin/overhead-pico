@@ -13,13 +13,13 @@ Built by Touko Ursin with AI agents (Claude).
 ## Try it in the PICO emulator
 
 1. Install the official PICO emulator 6.3 and start it.
-2. Download `overhead.apk` from the [latest release](https://github.com/ToukoUrsin/overhead-pico/releases/latest).
+2. Download `overhead-v1.0.0.apk` from the [latest release](https://github.com/ToukoUrsin/overhead-pico/releases/latest).
 3. Install and launch it:
    ```
-   pico-cli app install overhead.apk
+   pico-cli app install overhead-v1.0.0.apk
    pico-cli app launch fi.toukoursin.overhead
    ```
-   (`adb install overhead.apk` works too.)
+   (`adb install overhead-v1.0.0.apk` works too.)
 4. The globe and panels appear in front of you. Tap "When can I see the ISS from here?" in the left panel. The answer, the agent's tool calls and the selected satellite appear in the panels; turn around (the hint under the answer says which way) to see the pass drawn on the sky.
 5. Other things to try: "Show me every GPS satellite", "What is overhead right now?", "Fast-forward 90 minutes", the time pills (−1 h, Now, +1 h, ×60, ×600), tapping a pass in the right panel, "Replay pass", and dragging the Earth to spin it. "On my table" asks for spatial-data permission and seats the globe on a detected table (on a headset; the emulator has no tables).
 
@@ -31,7 +31,7 @@ The app needs internet for the agent and for a fresh catalogue. Without it, the 
   - `orbit/`: SGP4 (Kotlin port of python-sgp4), sidereal time, pass finder, catalogue parser.
   - `scene/`: textured Earth, a point cloud of all satellites updated twice a second, orbit lines, the sky dome and pass arc.
   - `content/OverheadStage.kt` and `ui/Panels.kt`: the spatial layout, panels, gestures and the agent actions.
-- `backend/`: FastAPI service on Fly.io. It caches the CelesTrak GP catalogue (2 h, respecting CelesTrak's update cadence), runs the agent loop with Skyfield and python-sgp4 tools, and serves the website. The LLM key stays on the server.
+- `backend/`: FastAPI service on Fly.io. It caches the CelesTrak GP catalogue (2 h, respecting CelesTrak's update cadence; a freshly restarted machine that CelesTrak turns away within the same cycle serves the bundled snapshot and fetches current elements for each satellite the agent works with), runs the agent loop with Skyfield and python-sgp4 tools, and serves the website. The LLM key stays on the server.
 - `eval/`: the measurements below.
 
 ### Build
