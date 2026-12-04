@@ -1,0 +1,87 @@
+package fi.toukoursin.overhead.app
+
+import fi.toukoursin.overhead.orbit.Observer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
+
+const val BACKEND = "https://hk-pico-space-program.fly.dev"
+
+sealed class AgentAction {
+    class Select(val norad: Int) : AgentAction()
+    class Highlight(val norads: List<Int>, val label: String) : AgentAction()
+    class Groups(val groups: List<String>) : AgentAction()
+    class SetTime(val iso: String?, val rate: Float) : AgentAction()
+    class SetObserver(val name: String, val lat: Double, val lon: Double, val tz: String) : AgentAction()
+    class ShowPass(val norad: Int, val aos: String, val tca: String, val los: String, val maxEl: Double) : AgentAction()
+}
+
+class AgentReply(val answer: String, val model: String, val steps: List<ToolStep>, val actions: List<AgentAction>)
+
+/** Talks to the Overhead backend, which runs the tool-using agent (the LLM key never ships in the APK). */
+object AgentClient {
+    suspend fun ask(question: String, obs: Observer, simMs: Long, selected: Int?, history: List<Pair<String, String>>): AgentReply =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("question", question)
+                .put("observer", JSONObject().put("name", obs.name).put("lat", obs.latDeg).put("lon", obs.lonDeg))
+                .put("sim_time", Instant.ofEpochMilli(simMs).toString())
+                .put("selected", selected ?: JSONObject.NULL)
+                .put("history", JSONArray(history.takeLast(3).map { JSONObject().put("q", it.first).put("a", it.second) }))
+            val conn = (URL("$BACKEND/api/ask").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 15_000; readTimeout = 90_000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("X-Client", "overhead-android/1")
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText() ?: ""
+            if (code !in 200..299) throw RuntimeException("Agent HTTP " + code + " " + text.take(200))
+            parse(JSONObject(text))
+        }
+
+    fun parse(j: JSONObject): AgentReply {
+        val steps = ArrayList<ToolStep>()
+        j.optJSONArray("steps")?.let { a ->
+            for (i in 0 until a.length()) {
+                val s = a.getJSONObject(i)
+                steps.add(ToolStep(s.optString("tool"), s.optString("args"), s.optString("summary"), s.optLong("ms")))
+            }
+        }
+        val actions = ArrayList<AgentAction>()
+        j.optJSONArray("actions")?.let { a ->
+            for (i in 0 until a.length()) {
+                val x = a.getJSONObject(i)
+                when (x.optString("type")) {
+                    "select" -> actions.add(AgentAction.Select(x.getInt("norad")))
+                    "highlight" -> {
+                        val ns = x.getJSONArray("norads")
+                        actions.add(AgentAction.Highlight((0 until ns.length()).map { ns.getInt(it) }, x.optString("label")))
+                    }
+                    "groups" -> {
+                        val gs = x.getJSONArray("groups")
+                        actions.add(AgentAction.Groups((0 until gs.length()).map { gs.getString(it) }))
+                    }
+                    "set_time" -> actions.add(AgentAction.SetTime(x.optString("iso").ifEmpty { null }, x.optDouble("rate", 1.0).toFloat()))
+                    "set_observer" -> actions.add(AgentAction.SetObserver(x.getString("name"), x.getDouble("lat"), x.getDouble("lon"), x.optString("tz", "UTC")))
+                    "show_pass" -> actions.add(AgentAction.ShowPass(x.getInt("norad"), x.getString("aos"), x.getString("tca"), x.getString("los"), x.optDouble("max_el")))
+                }
+            }
+        }
+        return AgentReply(j.optString("answer"), j.optString("model"), steps, actions)
+    }
+
+    /** Fresh catalogue CSV from the backend (it caches CelesTrak and respects its update cadence). */
+    suspend fun fetchCatalogCsv(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$BACKEND/api/gp.csv").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 30_000
+            }
+            if (conn.responseCode == 200) conn.inputStream.bufferedReader().readText() else null
+        }.getOrNull()
+    }
+}

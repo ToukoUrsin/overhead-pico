@@ -1,0 +1,284 @@
+package fi.toukoursin.overhead.content
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.sense.base.AnchorUpdate
+import com.pico.spatial.sense.plane.PlaneTrackingManager
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
+import fi.toukoursin.overhead.app.AgentAction
+import fi.toukoursin.overhead.app.AgentClient
+import fi.toukoursin.overhead.app.AppState
+import fi.toukoursin.overhead.orbit.Astro
+import fi.toukoursin.overhead.orbit.Catalog
+import fi.toukoursin.overhead.orbit.Observer
+import fi.toukoursin.overhead.orbit.Passes
+import fi.toukoursin.overhead.orbit.SatGroup
+import fi.toukoursin.overhead.scene.OrbitScene
+import fi.toukoursin.overhead.scene.SKY_RADIUS_M
+import fi.toukoursin.overhead.scene.place
+import fi.toukoursin.overhead.scene.turn
+import fi.toukoursin.overhead.scene.yawQuat
+import fi.toukoursin.overhead.ui.AskPanel
+import fi.toukoursin.overhead.ui.PassPanel
+import fi.toukoursin.overhead.ui.SatPanel
+import fi.toukoursin.overhead.ui.SkyLabel
+import fi.toukoursin.overhead.ui.TimePanel
+import fi.toukoursin.overhead.ui.TracePanel
+import fi.toukoursin.overhead.ui.VerifiedNumbers
+import fi.toukoursin.overhead.ui.VerifiedPanel
+import fi.toukoursin.overhead.ui.fmtTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.Instant
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private const val TAG = "Overhead"
+private const val SPATIAL_DATA = "com.picovr.permission.SPATIAL_DATA"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** App-wide state survives recomposition and stage re-entry. */
+object Overhead {
+    val state = AppState()
+    val history = ArrayList<Pair<String, String>>()
+}
+
+@Composable
+fun OverheadStage() {
+    val context = LocalContext.current
+    val state = Overhead.state
+    val scope = rememberCoroutineScope()
+    var scene by remember { mutableStateOf<OrbitScene?>(null) }
+    var verified by remember { mutableStateOf<VerifiedNumbers?>(null) }
+    var replayJob by remember { mutableStateOf<Job?>(null) }
+
+    fun showPass(p: fi.toukoursin.overhead.orbit.Pass) {
+        val sc = scene ?: return
+        val cat = state.catalog ?: return
+        state.skyPass = p
+        sc.showSkyPass(cat, p)
+        replayJob?.cancel()
+        replayJob = scope.launch { state.replaying = true; try { sc.replay(cat, p) } finally { state.replaying = false } }
+    }
+
+    fun apply(a: AgentAction) {
+        val cat = state.catalog
+        when (a) {
+            is AgentAction.Select -> state.selected = a.norad
+            is AgentAction.Highlight -> { state.highlight = a.norads.take(40); state.highlightLabel = a.label }
+            is AgentAction.Groups -> state.groups =
+                if (a.groups.isEmpty()) SatGroup.entries.toSet() else a.groups.map { SatGroup.parse(it) }.toSet()
+            is AgentAction.SetTime -> {
+                val ms = a.iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: state.simMillis()
+                state.setSim(ms, a.rate)
+            }
+            is AgentAction.SetObserver -> state.observer = Observer(a.name, a.lat, a.lon, 0.0, a.tz)
+            is AgentAction.ShowPass -> {
+                if (cat == null) return
+                val sat = cat.byNorad(a.norad) ?: return
+                val aosAgent = runCatching { Astro.jdFromMillis(Instant.parse(a.aos).toEpochMilli()) }.getOrNull() ?: return
+                // Recompute the same pass on the headset and compare with the agent's (Skyfield) answer.
+                val mine = Passes.find(cat.recs[sat.index], state.observer, aosAgent - 15.0 / 1440, 0.1, 0.0, 1).firstOrNull()
+                if (mine != null) {
+                    val d = (mine.aosJd - aosAgent) * 86400
+                    state.crossCheck = "Cross-check: agent (Skyfield) says rise " + fmtTime(aosAgent, state.observer.tz, "HH:mm:ss") +
+                        ", this headset's SGP4 says " + fmtTime(mine.aosJd, state.observer.tz, "HH:mm:ss") +
+                        " (" + String.format(java.util.Locale.ROOT, "%.1f", abs(d)) + " s apart)."
+                    state.selected = a.norad
+                    showPass(mine)
+                }
+            }
+        }
+    }
+
+    fun ask(q: String) {
+        if (state.asking) return
+        scope.launch {
+            state.asking = true; state.agentError = null
+            try {
+                val r = AgentClient.ask(q, state.observer, state.simMillis(), state.selected, Overhead.history)
+                state.answer = r.answer; state.steps = r.steps; state.agentModel = r.model
+                Overhead.history.add(q to r.answer)
+                r.actions.forEach { apply(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "ask failed", e)
+                state.agentError = e.message ?: e.javaClass.simpleName
+            } finally {
+                state.asking = false
+            }
+        }
+    }
+
+    // Catalogue: bundled snapshot first (works offline), then a fresher copy from the backend.
+    LaunchedEffect(Unit) {
+        if (state.catalog == null) {
+            val cat = withContext(Dispatchers.Default) {
+                Catalog.parse(context.assets.open("gp_active.csv").bufferedReader().readText())
+            }
+            state.catalog = cat
+            state.catalogStatus = "Bundled snapshot: " + cat.sourceLine
+            verified = runCatching {
+                val j = JSONObject(context.assets.open("verified.json").bufferedReader().readText())
+                VerifiedNumbers(j.getDouble("sgp4_max_position_error_km"), j.getInt("sgp4_points"), j.getInt("sgp4_satellites"),
+                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"))
+            }.getOrNull()
+            AgentClient.fetchCatalogCsv()?.let { csv ->
+                val fresh = withContext(Dispatchers.Default) { runCatching { Catalog.parse(csv) }.getOrNull() }
+                if (fresh != null && fresh.sats.size > 1000) {
+                    state.catalog = fresh
+                    state.catalogStatus = "Live: " + fresh.sourceLine
+                }
+            }
+        }
+    }
+
+    // Main loop: propagate and draw.
+    LaunchedEffect(scene) {
+        val sc = scene ?: return@LaunchedEffect
+        var attached: Catalog? = null
+        var t = 0
+        while (!sc.placed && t < 30) { if (sc.tryPlace()) break; delay(100); t++ }
+        if (!sc.placed) sc.placeDefault()
+        while (true) {
+            val cat = state.catalog
+            if (cat != null) {
+                if (cat !== attached) { sc.attachCatalog(); attached = cat }
+                val start = System.currentTimeMillis()
+                runCatching { sc.tick(cat) }.onFailure { Log.e(TAG, "tick", it) }
+                val interval = if (state.rate == 1f) 500L else 66L
+                delay((interval - (System.currentTimeMillis() - start)).coerceAtLeast(16L))
+            } else delay(100)
+        }
+    }
+
+    // Passes for the selected satellite (recomputed when selection, observer or clock jumps change).
+    LaunchedEffect(state.selected, state.observer, state.catalog, (state.simJd() * 24).toLong()) {
+        val cat = state.catalog ?: return@LaunchedEffect
+        val sat = state.selected?.let { cat.byNorad(it) } ?: return@LaunchedEffect
+        val jd = state.simJd()
+        state.selectedPasses = withContext(Dispatchers.Default) { Passes.find(cat.recs[sat.index], state.observer, jd, 2.0, 10.0, 6) }
+    }
+
+    // Plane detection (on request): seat the globe on a real table when one is found.
+    LaunchedEffect(scene, state.wantTable) {
+        val sc = scene ?: return@LaunchedEffect
+        if (!state.wantTable) return@LaunchedEffect
+        state.placement = "Looking for a table…"
+        val act = context.findActivity() ?: return@LaunchedEffect
+        if (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(act, arrayOf(SPATIAL_DATA), 7)
+        }
+        var n = 0
+        while (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED && n < 120) { delay(500); n++ }
+        if (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED) {
+            state.placement = "Spatial data permission not granted: globe placed in front of you"
+            return@LaunchedEffect
+        }
+        var seated = false
+        runCatching {
+            PlaneTrackingManager.subscribeAnchorUpdate { upd ->
+                if (seated) return@subscribeAnchorUpdate
+                if (upd.event != AnchorUpdate.Event.ADDED && upd.event != AnchorUpdate.Event.UPDATED) return@subscribeAnchorUpdate
+                val a = upd.anchor
+                if (a.semantics.toString() != "TABLE") return@subscribeAnchorUpdate
+                val p = sc.root.convertPositionFrom(a.transform.position, null)
+                val d = hypot((p.x - sc.headPos.x).toDouble(), (p.z - sc.headPos.z).toDouble())
+                if (d > 2.5 || p.y > sc.headPos.y) return@subscribeAnchorUpdate
+                CoroutineScope(Dispatchers.Main).launch {
+                    sc.seatOnTable(p.x, p.y, p.z)
+                    state.placement = "Seated on your table (PICO plane detection)"
+                }
+                seated = true
+            }
+            PlaneTrackingManager.start()
+        }.onFailure {
+            Log.w(TAG, "plane tracking", it)
+            state.placement = "Plane detection unavailable: globe placed in front of you"
+        }
+    }
+
+    PicoTheme {
+        SpatialView(
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(scene) {
+                    detectSpatialTapGesture(context, TargetEntity.any()) { v ->
+                        val sc = scene ?: return@detectSpatialTapGesture
+                        v.targetEntity?.let { e -> sc.markerNorad[e]?.let { state.selected = it } }
+                    }
+                }
+                .pointerInput(scene) {
+                    val sc = scene ?: return@pointerInput
+                    detectSpatialDragGesture(context, TargetEntity.hit(sc.earth), { _, v -> sc.addSpin(v.dragAmount.x * 0.004f) }, { _ -> }, { _ -> }, { _ -> })
+                },
+            attachments = {
+                AttachmentPanel("ask") { PicoTheme { AskPanel(state, ::ask) } }
+                AttachmentPanel("trace") { PicoTheme { TracePanel(state) } }
+                AttachmentPanel("sat") { PicoTheme { SatPanel(state) { showPass(it) } } }
+                AttachmentPanel("verified") { PicoTheme { VerifiedPanel(state, verified) } }
+                AttachmentPanel("time") { PicoTheme { TimePanel(state) } }
+                AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) }) } }
+                for (c in listOf("N", "E", "S", "W")) AttachmentPanel("sky-" + c) { PicoTheme { SkyLabel(c) } }
+            },
+            update = { _, attachments ->
+                val sc = scene
+                if (sc != null) attachments.entity("pass")?.let { it.enabled = state.skyPass != null }
+            },
+        ) { content, attachments ->
+            val sc = OrbitScene(context, state)
+            sc.build()
+            content.addEntity(sc.root)
+            fun put(id: String, parent: Entity, x: Float, y: Float, z: Float, yawDeg: Float) {
+                attachments.entity(id)?.let { e ->
+                    parent.addChild(e)
+                    e.place(Vector3(x, y, z))
+                    e.turn(yawQuat((yawDeg * PI / 180).toFloat()))
+                }
+            }
+            put("ask", sc.deck, -0.52f, 0.10f, 0.10f, 26f)
+            put("trace", sc.deck, -0.52f, -0.34f, 0.10f, 26f)
+            put("sat", sc.deck, 0.50f, 0.10f, 0.10f, -26f)
+            put("verified", sc.deck, 0.50f, -0.32f, 0.10f, -26f)
+            put("time", sc.deck, 0f, -0.33f, 0.14f, 0f)
+            put("pass", sc.sky, 0f, 0.45f, -SKY_RADIUS_M + 0.3f, 0f)
+            val r = SKY_RADIUS_M - 0.05f
+            put("sky-N", sc.sky, 0f, -0.15f, -r, 0f)
+            put("sky-E", sc.sky, r, -0.15f, 0f, -90f)
+            put("sky-S", sc.sky, 0f, -0.15f, r, 180f)
+            put("sky-W", sc.sky, -r, -0.15f, 0f, 90f)
+            scene = sc
+        }
+    }
+}

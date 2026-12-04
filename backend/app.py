@@ -1,0 +1,477 @@
+"""Overhead backend: satellite agent with real orbital tools.
+
+The agent (an LLM behind an OpenAI-compatible endpoint) answers questions about the sky over an
+observer. Every number it states comes from a tool: CelesTrak GP elements propagated with SGP4,
+passes found with Skyfield, places geocoded with Open-Meteo. Tool calls that change the view
+come back as actions the PICO app applies to the globe and the room.
+"""
+import json, math, os, re, threading, time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from openai import OpenAI
+from pydantic import BaseModel, Field
+from sgp4 import omm
+from sgp4.api import Satrec, SatrecArray
+from skyfield.api import EarthSatellite, load, wgs84
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json"
+UA = {"User-Agent": "overhead-demo/1.0 (hackathon project)"}
+MODEL = os.environ.get("AGENT_MODEL", "gpt-6-luna")
+RELAY = os.environ.get("RELAY_BASE_URL", "https://hk-llm-relay.fly.dev/v1")
+TTL_S = 2 * 3600  # CelesTrak updates GP data about every 2 hours
+
+ts = load.timescale()
+eph = load(os.path.join(HERE, "de421.bsp")) if os.path.exists(os.path.join(HERE, "de421.bsp")) else load("de421.bsp")
+EARTH, SUN = eph["earth"], eph["sun"]
+
+
+def group_of(name: str) -> str:
+    u = name.upper()
+    if u.startswith(("ISS (ZARYA)", "CSS (TIANHE)", "ISS ")) or "TIANGONG" in u: return "station"
+    if u.startswith("STARLINK"): return "starlink"
+    if u.startswith("ONEWEB"): return "oneweb"
+    if u.startswith("KUIPER"): return "kuiper"
+    if re.match(r"^(NAVSTAR|GPS )", u) or ("GPS" in u and "BIIR" in u): return "gnss"
+    if u.startswith(("COSMOS 2", "GLONASS")) and "GLONASS" in u: return "gnss"
+    if u.startswith(("GSAT0", "GALILEO", "BEIDOU", "QZS", "IRNSS")): return "gnss"
+    if u.startswith("IRIDIUM"): return "iridium"
+    return "other"
+
+
+ALIASES = {
+    "iss": "ISS (ZARYA)", "international space station": "ISS (ZARYA)", "zarya": "ISS (ZARYA)",
+    "css": "CSS (TIANHE)", "tiangong": "CSS (TIANHE)", "tianhe": "CSS (TIANHE)",
+    "chinese space station": "CSS (TIANHE)", "china space station": "CSS (TIANHE)",
+    "hubble": "HST", "hst": "HST",
+}
+
+
+# Common words for constellations that the group field lumps together (all GNSS) -> name prefixes.
+PREFIXES = {"gps": ("NAVSTAR", "GPS "), "navstar": ("NAVSTAR",), "galileo": ("GSAT0", "GALILEO"), "beidou": ("BEIDOU",),
+            "glonass": ("COSMOS 2",), "qzss": ("QZS",), "starlink": ("STARLINK",), "oneweb": ("ONEWEB",), "kuiper": ("KUIPER",),
+            "iridium": ("IRIDIUM",)}
+
+
+def jd_of(epoch: str) -> float:
+    dt = datetime.fromisoformat(epoch).replace(tzinfo=timezone.utc)
+    return dt.timestamp() / 86400.0 + 2440587.5
+
+
+class Catalog:
+    def __init__(self, rows, fetched: str, source: str):
+        self.rows, self.fetched, self.source = rows, fetched, source
+        self.recs, self.groups = [], []
+        for r in rows:
+            s = Satrec()
+            omm.initialize(s, r)
+            self.recs.append(s)
+            self.groups.append(group_of(r["OBJECT_NAME"]))
+        self.by_norad = {int(r["NORAD_CAT_ID"]): i for i, r in enumerate(rows)}
+        self.array = SatrecArray(self.recs)
+        self.groups_np = np.array(self.groups)
+        self._sky = {}
+
+    def sat(self, i) -> EarthSatellite:
+        if i not in self._sky:
+            self._sky[i] = EarthSatellite.from_satrec(self.recs[i], ts)
+        return self._sky[i]
+
+    def csv(self) -> str:
+        out = ["# CelesTrak GP data, GROUP=active, fetched " + self.fetched + " from " + self.source]
+        for r, g in zip(self.rows, self.groups):
+            out.append("%d,%s,%.8f,%r,%r,%r,%r,%r,%r,%r,%s,%s" % (
+                r["NORAD_CAT_ID"], r["OBJECT_NAME"].replace(",", " "), jd_of(r["EPOCH"]), r["MEAN_MOTION"],
+                r["ECCENTRICITY"], r["INCLINATION"], r["RA_OF_ASC_NODE"], r["ARG_OF_PERICENTER"],
+                r["MEAN_ANOMALY"], r["BSTAR"], g, r.get("OBJECT_ID", "")))
+        return "\n".join(out) + "\n"
+
+
+_cat: Catalog | None = None
+_cat_at = 0.0
+_cat_lock = threading.Lock()
+_csv_cache: tuple[float, str] | None = None
+
+
+def catalog() -> Catalog:
+    global _cat, _cat_at, _csv_cache
+    with _cat_lock:
+        if _cat is not None and time.time() - _cat_at < TTL_S:
+            return _cat
+        try:
+            if os.environ.get("OVERHEAD_OFFLINE"): raise RuntimeError("offline mode")
+            r = httpx.get(CELESTRAK, headers=UA, timeout=40)
+            r.raise_for_status()
+            rows = r.json()
+            if len(rows) < 1000: raise ValueError("short catalogue")
+            fetched = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+            _cat = Catalog(rows, fetched, CELESTRAK)
+        except Exception as e:  # keep serving the last good copy, or the bundled snapshot
+            print("celestrak fetch failed:", e, flush=True)
+            if _cat is None:
+                snap = json.load(open(os.path.join(HERE, "data", "active.json")))
+                fetched = open(os.path.join(HERE, "data", "active.fetched")).read().strip()
+                _cat = Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK)
+        _cat_at = time.time()
+        _csv_cache = None
+        return _cat
+
+
+# ---------- geometry helpers ----------
+COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+def compass(az): return COMPASS[int((az % 360) / 22.5 + 0.5) % 16]
+
+
+class Ctx:
+    """Per-request state: observer, simulated time, the actions and steps produced so far."""
+    def __init__(self, obs, sim_time, selected):
+        self.name = obs.get("name") or "Helsinki"
+        self.lat = float(obs.get("lat", 60.1699)); self.lon = float(obs.get("lon", 24.9384))
+        self.tz = obs.get("tz") or "UTC"
+        self.t = ts.from_datetime(sim_time)
+        self.selected = selected
+        self.actions, self.steps = [], []
+        self.passes = {}
+
+    @property
+    def topos(self): return wgs84.latlon(self.lat, self.lon)
+
+    def local(self, t) -> str:
+        try: z = ZoneInfo(self.tz)
+        except Exception: z = timezone.utc
+        return t.utc_datetime().astimezone(z).strftime("%a %d %b %H:%M:%S %Z")
+
+
+def parse_time(ctx: Ctx, iso):
+    if not iso: return ctx.t
+    try: return ts.from_datetime(datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc))
+    except Exception: return ctx.t
+
+
+def look_all(cat: Catalog, ctx: Ctx, t):
+    """Coarse az/el of every object (vectorised SGP4 + GMST rotation); refined with Skyfield later."""
+    jd = np.array([t.whole]); fr = np.array([t.ut1_fraction])
+    e, r, _ = cat.array.sgp4(jd, fr)
+    r = r[:, 0, :]; ok = e[:, 0] == 0
+    g = t.gmst / 24 * 2 * math.pi
+    c, s = math.cos(g), math.sin(g)
+    x = c * r[:, 0] + s * r[:, 1]; y = -s * r[:, 0] + c * r[:, 1]; z = r[:, 2]
+    la, lo = math.radians(ctx.lat), math.radians(ctx.lon)
+    a, f = 6378.137, 1 / 298.257223563
+    e2 = f * (2 - f); N = a / math.sqrt(1 - e2 * math.sin(la) ** 2)
+    ox, oy, oz = N * math.cos(la) * math.cos(lo), N * math.cos(la) * math.sin(lo), N * (1 - e2) * math.sin(la)
+    dx, dy, dz = x - ox, y - oy, z - oz
+    east = -math.sin(lo) * dx + math.cos(lo) * dy
+    north = -math.sin(la) * math.cos(lo) * dx - math.sin(la) * math.sin(lo) * dy + math.cos(la) * dz
+    up = math.cos(la) * math.cos(lo) * dx + math.cos(la) * math.sin(lo) * dy + math.sin(la) * dz
+    rng = np.sqrt(dx * dx + dy * dy + dz * dz)
+    el = np.degrees(np.arcsin(np.clip(up / np.maximum(rng, 1e-9), -1, 1)))
+    el[~ok] = -90
+    return el
+
+
+# ---------- tools ----------
+def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8):
+    limit = max(1, min(int(limit or 8), 60))
+    q = (query or "").strip()
+    idx = []
+    if q.isdigit() and int(q) in cat.by_norad:
+        idx = [cat.by_norad[int(q)]]
+    else:
+        target = ALIASES.get(q.lower())
+        pref = PREFIXES.get(q.lower()) or PREFIXES.get(q.lower().rstrip("s"))
+        ql = (target or q).upper()
+        for i, row in enumerate(cat.rows):
+            n = row["OBJECT_NAME"].upper()
+            if group and cat.groups[i] != group: continue
+            if pref:
+                if n.startswith(pref) and (q.lower() != "glonass" or cat.groups[i] == "gnss"): idx.append(i)
+            elif not ql or (n == ql if target else ql in n): idx.append(i)
+    total = len(idx)
+    out = []
+    for i in idx[:limit]:
+        row = cat.rows[i]
+        out.append({"norad": int(row["NORAD_CAT_ID"]), "name": row["OBJECT_NAME"], "group": cat.groups[i],
+                    "intl_des": row.get("OBJECT_ID", ""), "elements_age_h": round((ctx.t.tt - 69.184 / 86400 - jd_of(row["EPOCH"])) * 24, 1)})
+    all_norads = [int(cat.rows[i]["NORAD_CAT_ID"]) for i in idx[:400]]
+    return {"total_matches": total, "results": out, "norads_first_400": all_norads if (group or pref) else None}, \
+        str(total) + " match" + ("" if total == 1 else "es") + (": " + ", ".join(o["name"] for o in out[:3]) if out else "")
+
+
+def t_get_state(ctx, cat, norad: int, time: str = ""):
+    i = cat.by_norad.get(int(norad))
+    if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
+    t = parse_time(ctx, time)
+    sat = cat.sat(i)
+    geo = sat.at(t)
+    sub = wgs84.subpoint_of(geo)
+    h = wgs84.height_of(geo).km
+    v = float(np.linalg.norm(geo.velocity.km_per_s))
+    alt, az, dist = (sat - ctx.topos).at(t).altaz()
+    sunlit = bool(geo.is_sunlit(eph))
+    row = cat.rows[i]
+    res = {"norad": int(norad), "name": row["OBJECT_NAME"], "time_utc": t.utc_iso(), "time_local": ctx.local(t),
+           "lat_deg": round(sub.latitude.degrees, 2), "lon_deg": round(sub.longitude.degrees, 2),
+           "altitude_km": round(h, 1), "speed_km_s": round(v, 3), "sunlit": sunlit,
+           "from_observer": {"elevation_deg": round(alt.degrees, 1), "azimuth_deg": round(az.degrees, 1),
+                             "direction": compass(az.degrees), "range_km": round(dist.km, 0)},
+           "period_min": round(1440 / float(row["MEAN_MOTION"]), 1), "inclination_deg": float(row["INCLINATION"])}
+    ctx.actions.append({"type": "select", "norad": int(norad)})
+    return res, row["OBJECT_NAME"] + ": " + str(round(h)) + " km up, el " + str(round(alt.degrees)) + "° from " + ctx.name
+
+
+def _passes(ctx, cat, i, t0, days, min_max_el, limit):
+    sat = cat.sat(i)
+    t1 = ts.tt_jd(t0.tt + days)
+    times, events = sat.find_events(ctx.topos, t0, t1, altitude_degrees=0.0)
+    out, cur = [], {}
+    for t, ev in zip(times, events):
+        if ev == 0: cur = {"aos": t}
+        elif ev == 1 and "aos" in cur: cur["tca"] = t
+        elif ev == 2 and "tca" in cur:
+            cur["los"] = t
+            topo = sat - ctx.topos
+            el_max = topo.at(cur["tca"]).altaz()[0].degrees
+            if el_max >= min_max_el:
+                az = lambda tt: topo.at(tt).altaz()[1].degrees
+                sunlit = bool(sat.at(cur["tca"]).is_sunlit(eph))
+                sun_alt = (EARTH + ctx.topos).at(cur["tca"]).observe(SUN).apparent().altaz()[0].degrees
+                out.append({"aos": cur["aos"], "tca": cur["tca"], "los": cur["los"], "max_el": float(el_max),
+                            "aos_az": float(az(cur["aos"])), "los_az": float(az(cur["los"])), "visible": bool(sunlit and sun_alt < -6)})
+            cur = {}
+        if len(out) >= limit: break
+    return out
+
+
+def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: float = 10, limit: int = 5):
+    i = cat.by_norad.get(int(norad))
+    if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
+    days = max(0.1, min(float(days or 2), 7)); limit = max(1, min(int(limit or 5), 10))
+    ps = _passes(ctx, cat, i, ctx.t, days, float(min_max_elevation_deg or 10), limit)
+    ctx.passes[int(norad)] = ps
+    res = [{"aos_utc": p["aos"].utc_iso(), "aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]),
+            "los_local": ctx.local(p["los"]), "max_elevation_deg": round(p["max_el"], 1),
+            "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
+            "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
+            "naked_eye_visible": p["visible"]} for p in ps]
+    ctx.actions.append({"type": "select", "norad": int(norad)})
+    name = cat.rows[i]["OBJECT_NAME"]
+    return {"norad": int(norad), "name": name, "observer": ctx.name, "passes": res}, \
+        str(len(res)) + " passes of " + name + (", first " + res[0]["aos_local"] if res else "")
+
+
+def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, time: str = ""):
+    t = parse_time(ctx, time)
+    el = look_all(cat, ctx, t)
+    cand = np.where(el > float(min_elevation_deg or 10) - 2)[0]
+    rows = []
+    for i in cand[np.argsort(-el[cand])][:120]:
+        alt, az, dist = (cat.sat(int(i)) - ctx.topos).at(t).altaz()
+        if alt.degrees >= float(min_elevation_deg or 10):
+            rows.append((alt.degrees, az.degrees, dist.km, int(i)))
+    rows.sort(reverse=True)
+    counts = defaultdict(int)
+    for i in np.where(el >= float(min_elevation_deg or 10))[0]: counts[cat.groups[i]] += 1
+    top = [{"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "group": cat.groups[i],
+            "elevation_deg": round(a, 1), "direction": compass(z), "range_km": round(d)} for a, z, d, i in rows[:max(1, min(int(limit or 12), 40))]]
+    return {"time_local": ctx.local(t), "above_elevation_deg": min_elevation_deg, "count_by_group": dict(counts),
+            "total": int(sum(counts.values())), "highest": top}, \
+        str(int(sum(counts.values()))) + " objects above " + str(min_elevation_deg) + "°"
+
+
+def t_highlight(ctx, cat, norads: list, label: str = ""):
+    ns = [int(n) for n in norads if int(n) in cat.by_norad][:40]
+    ctx.actions.append({"type": "highlight", "norads": ns, "label": label})
+    return {"ok": True, "highlighted": len(ns)}, "highlighted " + str(len(ns)) + (" · " + label if label else "")
+
+
+def t_filter_groups(ctx, cat, groups: list):
+    ok = [g for g in groups if g in {"station", "starlink", "oneweb", "kuiper", "gnss", "iridium", "other"}]
+    ctx.actions.append({"type": "groups", "groups": ok})
+    return {"ok": True, "showing": ok or "all"}, "showing " + (", ".join(ok) if ok else "all groups")
+
+
+def t_set_time(ctx, cat, iso: str = "", offset_minutes: float = 0, rate: float = 1):
+    t = parse_time(ctx, iso) if iso else ts.tt_jd(ctx.t.tt + float(offset_minutes or 0) / 1440)
+    ctx.t = t
+    rate = max(1.0, min(float(rate or 1), 600.0))
+    ctx.actions.append({"type": "set_time", "iso": t.utc_iso(), "rate": rate})
+    return {"ok": True, "sim_time_local": ctx.local(t), "rate": rate}, "clock → " + ctx.local(t) + (" ×" + str(int(rate)) if rate > 1 else "")
+
+
+def t_set_observer(ctx, cat, place: str):
+    r = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": place, "count": 1, "language": "en"}, headers=UA, timeout=15)
+    hits = r.json().get("results") or []
+    if not hits: return {"error": "place not found"}, "no match for " + place
+    h = hits[0]
+    ctx.name = h["name"] + (", " + h["country"] if h.get("country") else "")
+    ctx.lat, ctx.lon, ctx.tz = float(h["latitude"]), float(h["longitude"]), h.get("timezone") or "UTC"
+    ctx.passes = {}
+    ctx.actions.append({"type": "set_observer", "name": h["name"], "lat": ctx.lat, "lon": ctx.lon, "tz": ctx.tz})
+    return {"ok": True, "observer": ctx.name, "lat": round(ctx.lat, 4), "lon": round(ctx.lon, 4), "timezone": ctx.tz}, \
+        "observer → " + ctx.name + " (Open-Meteo geocoding)"
+
+
+def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
+    i = cat.by_norad.get(int(norad))
+    if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
+    ps = ctx.passes.get(int(norad)) or _passes(ctx, cat, i, ctx.t, 2, 10, 5)
+    ctx.passes[int(norad)] = ps
+    if not ps: return {"error": "no pass above 10° in the next 2 days"}, "no pass to show"
+    p = ps[max(0, min(int(pass_index or 0), len(ps) - 1))]
+    ctx.actions.append({"type": "show_pass", "norad": int(norad), "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
+                        "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1)})
+    return {"ok": True, "drawn_in_room": True, "aos_local": ctx.local(p["aos"])}, "drew the " + ctx.local(p["aos"]) + " pass across the room"
+
+
+TOOLS = {
+    "search_catalog": (t_search_catalog, "Search the live CelesTrak catalogue of active satellites by name, NORAD id or common name (ISS, Hubble, Tiangong), optionally within a group. Returns NORAD ids.",
+        {"query": {"type": "string"}, "group": {"type": "string", "enum": ["", "station", "starlink", "oneweb", "kuiper", "gnss", "iridium", "other"]}, "limit": {"type": "integer"}}, []),
+    "get_state": (t_get_state, "Current (or given-time) position of one satellite via SGP4: subpoint, altitude, speed, sunlit, and elevation/azimuth from the observer. Also selects it on the globe.",
+        {"norad": {"type": "integer"}, "time": {"type": "string", "description": "ISO UTC; default = app clock"}}, ["norad"]),
+    "next_passes": (t_next_passes, "Upcoming passes of one satellite over the observer (Skyfield): rise/culmination/set in local time, max elevation, directions, naked-eye visibility.",
+        {"norad": {"type": "integer"}, "days": {"type": "number"}, "min_max_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}}, ["norad"]),
+    "whats_overhead": (t_whats_overhead, "Every catalogued object above an elevation over the observer right now (or at a time): counts by group and the highest ones.",
+        {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}, "time": {"type": "string"}}, []),
+    "highlight": (t_highlight, "Mark up to 40 satellites on the globe in the headset with a label.",
+        {"norads": {"type": "array", "items": {"type": "integer"}}, "label": {"type": "string"}}, ["norads"]),
+    "filter_groups": (t_filter_groups, "Show only these constellations on the globe (empty list = all).",
+        {"groups": {"type": "array", "items": {"type": "string", "enum": ["station", "starlink", "oneweb", "kuiper", "gnss", "iridium", "other"]}}}, ["groups"]),
+    "set_time": (t_set_time, "Move the app clock: absolute ISO UTC time or minutes offset, and a playback rate (1 = real time, up to 600).",
+        {"iso": {"type": "string"}, "offset_minutes": {"type": "number"}, "rate": {"type": "number"}}, []),
+    "set_observer": (t_set_observer, "Change the observer to a named place (geocoded).", {"place": {"type": "string"}}, ["place"]),
+    "show_pass": (t_show_pass, "Draw one pass of a satellite across the user's room (arc on the sky dome, spatial audio) so they can see where to look. Call after next_passes.",
+        {"norad": {"type": "integer"}, "pass_index": {"type": "integer", "description": "0 = next pass"}}, ["norad"]),
+}
+TOOL_SPECS = [{"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object", "properties": p, "required": req}}}
+              for n, (_, d, p, req) in TOOLS.items()]
+
+SYSTEM = """You are Overhead, a satellite guide inside a PICO mixed-reality headset. The user sees a live globe of every
+active satellite on their table and can see passes drawn across their room.
+Rules:
+- Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory.
+- Resolve names with search_catalog first unless you already have the NORAD id.
+- When the user asks when or where to see something, call next_passes, then show_pass for the best (prefer naked-eye visible) pass.
+- Use highlight/filter_groups to make the globe match your answer. Use set_time for fast-forward or "what will it look like at".
+- Answer in at most 60 words, plain sentences, times in the observer's local time (HH:MM). No markdown, no lists.
+Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local}. Selected satellite: {selected}."""
+
+client = None
+def llm():
+    global client
+    if client is None:
+        client = OpenAI(base_url=RELAY, api_key=os.environ.get("RELAY_TOKEN", "missing"), timeout=60)
+    return client
+
+
+def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=7):
+    cat = catalog()
+    msgs = [{"role": "system", "content": SYSTEM.format(name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), selected=ctx.selected or "none")}]
+    for h in (history or [])[-4:]:
+        msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
+    msgs.append({"role": "user", "content": question[:600]})
+    for _ in range(max_turns):
+        kw = {"tools": TOOL_SPECS, "tool_choice": "auto"} if use_tools else {}
+        r = llm().chat.completions.create(model=MODEL, messages=msgs, max_completion_tokens=900, **kw)
+        m = r.choices[0].message
+        if not m.tool_calls:
+            return (m.content or "").strip()
+        msgs.append({"role": "assistant", "content": m.content or "", "tool_calls": [tc.model_dump() for tc in m.tool_calls]})
+        for tc in m.tool_calls:
+            fn = TOOLS.get(tc.function.name)
+            t0 = time.perf_counter()
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+                res, summary = fn[0](ctx, cat, **args) if fn else ({"error": "no such tool"}, "unknown tool")
+            except Exception as e:
+                args, res, summary = {}, {"error": str(e)[:200]}, "error: " + str(e)[:80]
+            ms = int((time.perf_counter() - t0) * 1000)
+            ctx.steps.append({"tool": tc.function.name, "args": json.dumps(args, separators=(",", ":"))[:200], "summary": summary, "ms": ms})
+            msgs.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(res, default=str)[:6000]})
+    return "I ran out of steps for that one. Try asking more specifically."
+
+
+# ---------- API ----------
+app = FastAPI(title="Overhead")
+_hits = defaultdict(deque)
+_day = {"d": "", "n": 0}
+PER_IP_HOUR, PER_DAY = 40, 600
+
+
+def limit(ip: str):
+    now = time.time()
+    q = _hits[ip]
+    while q and now - q[0] > 3600: q.popleft()
+    d = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _day["d"] != d: _day.update(d=d, n=0)
+    if len(q) >= PER_IP_HOUR or _day["n"] >= PER_DAY:
+        raise HTTPException(429, "Too many questions right now; try again later.")
+    q.append(now); _day["n"] += 1
+
+
+class AskIn(BaseModel):
+    question: str = Field(max_length=600)
+    observer: dict = {}
+    sim_time: str | None = None
+    selected: int | None = None
+    history: list = []
+
+
+@app.post("/api/ask")
+def ask(body: AskIn, request: Request):
+    limit(request.headers.get("fly-client-ip") or (request.client.host if request.client else "?"))
+    try: st = datetime.fromisoformat(body.sim_time.replace("Z", "+00:00")) if body.sim_time else datetime.now(timezone.utc)
+    except Exception: st = datetime.now(timezone.utc)
+    if st.tzinfo is None: st = st.replace(tzinfo=timezone.utc)
+    ctx = Ctx(body.observer or {}, st, body.selected)
+    t0 = time.perf_counter()
+    try:
+        answer = run_agent(body.question, ctx, body.history)
+    except Exception as e:
+        print("agent error:", repr(e), flush=True)
+        raise HTTPException(502, "The agent is unavailable right now.")
+    return {"answer": answer, "model": MODEL, "steps": ctx.steps, "actions": ctx.actions,
+            "ms": int((time.perf_counter() - t0) * 1000), "catalog_fetched": catalog().fetched}
+
+
+@app.get("/api/gp.csv", response_class=PlainTextResponse)
+def gp_csv():
+    global _csv_cache
+    cat = catalog()
+    if _csv_cache is None: _csv_cache = (time.time(), cat.csv())
+    return PlainTextResponse(_csv_cache[1], headers={"Cache-Control": "public, max-age=1800"})
+
+
+@app.get("/api/health")
+def health():
+    c = catalog()
+    return {"ok": True, "objects": len(c.rows), "fetched": c.fetched, "model": MODEL}
+
+
+@app.get("/api/numbers")
+def numbers():
+    p = os.path.join(HERE, "numbers.json")
+    return JSONResponse(json.load(open(p)) if os.path.exists(p) else {})
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return FileResponse(os.path.join(HERE, "static", "index.html"))
+
+
+@app.get("/static/{name}")
+def static(name: str):
+    p = os.path.join(HERE, "static", os.path.basename(name))
+    if not os.path.exists(p): raise HTTPException(404)
+    return FileResponse(p)
+
+
+@app.on_event("startup")
+def warm():
+    threading.Thread(target=catalog, daemon=True).start()

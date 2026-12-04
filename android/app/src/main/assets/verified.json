@@ -1,0 +1,16 @@
+{
+ "sgp4_max_position_error_km": 3.526467438280148e-08,
+ "sgp4_points": 17071,
+ "sgp4_satellites": 283,
+ "agent_pass_median_error_s": 0.28,
+ "agent_pass_max_error_s": 0.41,
+ "pass_questions": 10,
+ "agent_answered": 10,
+ "baseline_answered": 1,
+ "baseline_errors_days": [
+  337.5
+ ],
+ "eval_model": "gpt-6-luna",
+ "eval_catalog": "2026-12-04T07:46:02Z (bundled snapshot)",
+ "note": "Pass eval: 10 questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in 1 of 10 cases."
+}

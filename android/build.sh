@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs JDK17 + Android SDK 35 on a bare drun machine, then runs gradle.
 set -euo pipefail
+rm -rf out
 if ! command -v java >/dev/null; then
   mkdir -p $HOME/jdk && curl -sSL https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse | tar xz -C $HOME/jdk --strip-components=1
   export JAVA_HOME=$HOME/jdk PATH=$HOME/jdk/bin:$PATH

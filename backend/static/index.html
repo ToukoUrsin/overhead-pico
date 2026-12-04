@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overhead · every satellite above you, on your table</title>
+<meta name="description" content="Overhead is a PICO mixed-reality app: a live globe of every active satellite, an AI agent with real orbital tools, and passes drawn across your room.">
+<style>
+  :root { --paper:#f7f7f3; --ink:#16181b; --soft:#5e646b; --faint:#9aa0a6; --line:rgba(22,24,27,.12); --accent:#d9480f; --ok:#2b8a3e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width:1040px; margin:0 auto; padding:56px 24px 80px; }
+  header { display:flex; align-items:center; gap:10px; font-weight:600; font-size:18px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--accent); }
+  h1 { font-size:clamp(34px,5vw,56px); line-height:1.05; letter-spacing:-.02em; margin:48px 0 16px; font-weight:600; max-width:15ch; }
+  .lede { font-size:19px; color:var(--soft); max-width:60ch; margin:0 0 28px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; }
+  a.btn, button { appearance:none; border:0; border-radius:999px; padding:12px 20px; font:inherit; font-weight:500; cursor:pointer; text-decoration:none; }
+  .primary { background:var(--ink); color:#fff; }
+  .ghost { background:#ecede9; color:var(--ink); }
+  section { margin-top:72px; }
+  .eyebrow { text-transform:uppercase; letter-spacing:.12em; font-size:12px; font-weight:600; color:var(--faint); margin-bottom:12px; }
+  h2 { font-size:28px; letter-spacing:-.01em; margin:0 0 12px; font-weight:600; }
+  .shot { margin-top:40px; border-radius:20px; overflow:hidden; border:1px solid var(--line); background:#ddd; }
+  .shot img { display:block; width:100%; height:auto; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:20px; padding:24px; }
+  .ask { display:grid; gap:12px; }
+  .ask form { display:flex; gap:8px; flex-wrap:wrap; }
+  .ask input { flex:1 1 260px; border:1px solid var(--line); border-radius:999px; padding:12px 18px; font:inherit; background:var(--paper); }
+  .ask .place { flex:0 1 180px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { background:#ecede9; border-radius:999px; padding:6px 14px; font-size:14px; cursor:pointer; border:0; }
+  .answer { font-size:18px; min-height:1.5em; }
+  .trace { font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--soft); display:grid; gap:6px; }
+  .trace div { display:grid; grid-template-columns:150px 1fr 60px; gap:12px; border-top:1px solid var(--line); padding-top:6px; }
+  .trace b { color:var(--accent); font-weight:500; }
+  .grid3 { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+  .grid3 h3 { margin:0 0 6px; font-size:17px; }
+  .grid3 p { margin:0; color:var(--soft); }
+  .num { font-size:34px; font-weight:600; letter-spacing:-.02em; }
+  .muted { color:var(--soft); }
+  footer { margin-top:80px; padding-top:24px; border-top:1px solid var(--line); color:var(--soft); font-size:14px; }
+  footer a, .muted a { color:inherit; }
+  @media (prefers-reduced-motion:no-preference) { .answer.live { animation:fade .4s ease; } @keyframes fade { from { opacity:0 } } }
+</style>
+</head>
+<body>
+<main>
+  <header><span class="dot"></span>Overhead</header>
+  <h1>Every satellite above you, on your table.</h1>
+  <p class="lede">A mixed-reality app for PICO. A live globe of <span id="count">every active</span> satellite sits in your room, an AI agent answers questions with real orbital tools, and when you ask where to look, the pass is drawn across your actual ceiling.</p>
+  <div class="row">
+    <a class="btn primary" href="https://github.com/ToukoUrsin/overhead-pico/releases/latest">Download the APK</a>
+    <a class="btn ghost" href="https://github.com/ToukoUrsin/overhead-pico">Source code</a>
+  </div>
+  <div class="shot" id="shot" hidden><img src="/static/hero.jpg" alt="Overhead running in the PICO emulator: a textured Earth with thousands of satellites, panels with the ISS and its next passes" onload="document.getElementById('shot').hidden=false"></div>
+
+  <section>
+    <div class="eyebrow">Try the agent</div>
+    <h2>Ask about the sky over any place.</h2>
+    <p class="muted">This is the same agent the headset calls. Each answer shows the tool calls behind it; in the headset those calls also move the globe and draw passes in your room.</p>
+    <div class="card ask">
+      <form id="f">
+        <input id="q" placeholder="When can I see the ISS from here?" maxlength="600" aria-label="Question">
+        <input id="place" class="place" value="Helsinki" aria-label="Place">
+        <button class="primary" id="go">Ask</button>
+      </form>
+      <div class="chips" id="chips"></div>
+      <div class="answer" id="a" aria-live="polite"></div>
+      <div class="trace" id="t"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">How it works</div>
+    <div class="grid3">
+      <div><h3>Real orbits on the headset</h3><p>The app propagates the whole CelesTrak catalogue with its own Kotlin port of SGP4, twice a second, and draws it on a textured Earth that turns with sidereal time.</p></div>
+      <div><h3>An agent with tools, not guesses</h3><p>The agent may only state numbers that come from its tools: catalogue search, SGP4 state, Skyfield pass prediction, what is overhead, geocoding. Its tool calls also drive the scene.</p></div>
+      <div><h3>The sky, in your room</h3><p>Ask where to look and the pass is drawn as an arc on a sky dome around you, with a spatial sound moving along it. The headset recomputes the pass itself and shows how far it is from the agent's answer.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">Measured</div>
+    <div class="grid3" id="nums"></div>
+    <p class="muted" id="numsnote"></p>
+  </section>
+
+  <footer>
+    Built by Touko Ursin with AI agents (Claude). MIT licence.<br>
+    Data: orbital elements from <a href="https://celestrak.org">CelesTrak</a> (GP, group "active"); Earth imagery NASA Blue Marble Next Generation (public domain); place search by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>. SGP4 port based on python-sgp4 by Brandon Rhodes (MIT); passes by <a href="https://rhodesmill.org/skyfield/">Skyfield</a>.
+  </footer>
+</main>
+<script>
+const Q = ["When can I see the ISS from here?", "What is overhead right now?", "Show me every GPS satellite", "How high is the Chinese space station?"];
+const chips = document.getElementById('chips');
+Q.forEach(q => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = q; b.type = 'button'; b.onclick = () => { document.getElementById('q').value = q; ask(); }; chips.appendChild(b); });
+let obs = {name: 'Helsinki', lat: 60.1699, lon: 24.9384, tz: 'Europe/Helsinki'};
+async function geocode(name) {
+  if (name.trim().toLowerCase() === obs.name.toLowerCase()) return obs;
+  const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=' + encodeURIComponent(name));
+  const h = ((await r.json()).results || [])[0];
+  if (h) obs = {name: h.name, lat: h.latitude, lon: h.longitude, tz: h.timezone || 'UTC'};
+  return obs;
+}
+async function ask() {
+  const q = document.getElementById('q').value.trim() || Q[0];
+  const a = document.getElementById('a'), t = document.getElementById('t'), go = document.getElementById('go');
+  go.disabled = true; go.textContent = 'Thinking…'; a.textContent = ''; t.innerHTML = '';
+  try {
+    const o = await geocode(document.getElementById('place').value);
+    const r = await fetch('/api/ask', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({question: q, observer: o, sim_time: new Date().toISOString()})});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    a.textContent = j.answer; a.classList.add('live');
+    for (const s of j.steps) { const d = document.createElement('div'); d.innerHTML = '<b></b><span></span><span></span>'; d.children[0].textContent = s.tool; d.children[1].textContent = s.summary; d.children[2].textContent = s.ms + ' ms'; t.appendChild(d); }
+    const set = j.actions.find(x => x.type === 'set_observer'); if (set) { obs = {name: set.name, lat: set.lat, lon: set.lon, tz: set.tz}; document.getElementById('place').value = set.name; }
+  } catch (e) { a.textContent = 'The agent is unavailable: ' + e.message; }
+  go.disabled = false; go.textContent = 'Ask';
+}
+document.getElementById('f').onsubmit = e => { e.preventDefault(); ask(); };
+fetch('/api/health').then(r => r.json()).then(j => { document.getElementById('count').textContent = j.objects.toLocaleString('en'); }).catch(() => {});
+fetch('/api/numbers').then(r => r.json()).then(n => {
+  const box = document.getElementById('nums'), add = (v, l) => { const d = document.createElement('div'); d.className = 'card'; d.innerHTML = '<div class="num"></div><div class="muted"></div>'; d.children[0].textContent = v; d.children[1].textContent = l; box.appendChild(d); };
+  if (n.sgp4_max_position_error_km != null) add(Math.round(n.sgp4_max_position_error_km * 1e9) + ' µm', 'largest position difference between the headset\'s Kotlin SGP4 and the python-sgp4 reference, over ' + n.sgp4_points.toLocaleString('en') + ' test points');
+  if (n.agent_pass_median_error_s != null) add(n.agent_pass_median_error_s.toFixed(2) + ' s', 'median difference between the agent\'s pass rise times and Skyfield, ' + n.agent_answered + ' of ' + n.pass_questions + ' questions answered');
+  if (n.baseline_answered != null) add(n.baseline_answered + ' of ' + n.pass_questions, 'questions where the same model without tools gave a rise time at all' + (n.baseline_errors_days && n.baseline_errors_days.length ? ' (off by ' + n.baseline_errors_days.join(', ') + ' days)' : ''));
+  if (n.note) document.getElementById('numsnote').textContent = n.note;
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -5,3 +5,5 @@ build/
 *.apk
 __pycache__/
 .venv/
+keystore/
+de421.bsp

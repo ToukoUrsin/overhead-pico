@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -19,8 +21,24 @@ android {
         ndk { abiFilters.add("arm64-v8a") }
     }
 
+    // Signing key lives outside git (keystore/ is ignored); without it the default debug key is used.
+    val ks = rootProject.file("keystore/keystore.properties")
+    val ksProps = Properties().apply { if (ks.exists()) ks.inputStream().use { load(it) } }
+    signingConfigs {
+        if (ks.exists()) create("overhead") {
+            storeFile = rootProject.file("keystore/overhead.jks")
+            storePassword = ksProps.getProperty("storePassword")
+            keyAlias = ksProps.getProperty("keyAlias")
+            keyPassword = ksProps.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfigs.findByName("overhead")?.let { signingConfig = it }
+        }
         release {
+            signingConfigs.findByName("overhead")?.let { signingConfig = it }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
