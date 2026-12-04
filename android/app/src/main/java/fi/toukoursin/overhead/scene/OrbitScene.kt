@@ -116,6 +116,8 @@ class OrbitScene(private val context: Context, private val state: AppState) {
 
     var headPos = Vector3(0f, 1.5f, 0f); private set
     var headYaw = 0f; private set
+    /** Yaw of the sky dome's north: the launch heading until the user taps "Set north". */
+    var northYaw = 0f; private set
     var placed = false; private set
 
     fun build() {
@@ -240,6 +242,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val n = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-3f)
         deck.place(Vector3(p.x + fx / n * dist, p.y - 0.14f, p.z + fz / n * dist))
         deck.turn(yawQuat(headYaw))
+        northYaw = headYaw
         sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z))
         placed = true
         return true
@@ -252,6 +255,18 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         Log.i(TAG, "place default")
         sky.place(headPos); skyUi.place(headPos)
         placed = true
+    }
+
+    /** "Set north": the direction the user faces now becomes north for the sky dome, centred on the head. */
+    fun setNorthHere(): Boolean {
+        val p = root.convertPositionFrom(Vector3(0f, 0f, 0f), head)
+        val f = root.convertPositionFrom(Vector3(0f, 0f, -1f), head)
+        val fx = f.x - p.x; val fz = f.z - p.z
+        if (fx * fx + fz * fz < 1e-6f) return false
+        northYaw = atan2(-fx, -fz)
+        sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z))
+        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw))
+        return true
     }
 
     /** Seat the globe on a detected table top (y = table height). */
@@ -369,7 +384,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             side[i * 3] = sx; side[i * 3 + 1] = sy; side[i * 3 + 2] = sz
         }
         arc.update(p, side, n, 0.035f)
-        sky.turn(yawQuat(headYaw)); skyUi.turn(yawQuat(headYaw))
+        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw))
         sky.enabled = true
         if (n > 0) {
             var top = 0

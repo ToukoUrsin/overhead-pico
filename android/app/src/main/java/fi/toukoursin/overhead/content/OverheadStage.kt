@@ -120,6 +120,7 @@ fun OverheadStage() {
                         ", this headset's SGP4 says " + fmtTime(mine.aosJd, state.observer.tz, "HH:mm:ss") +
                         " (" + String.format(java.util.Locale.ROOT, "%.1f", abs(d)) + " s apart)."
                     state.selected = a.norad
+                    state.passFromAnswer = true
                     showPass(mine)
                 }
             }
@@ -129,7 +130,7 @@ fun OverheadStage() {
     fun ask(q: String) {
         if (state.asking) return
         scope.launch {
-            state.asking = true; state.agentError = null
+            state.asking = true; state.agentError = null; state.passFromAnswer = false
             try {
                 val r = AgentClient.ask(q, state.observer, state.simMillis(), state.selected, Overhead.history)
                 state.answer = r.answer; state.steps = r.steps; state.agentModel = r.model
@@ -251,7 +252,8 @@ fun OverheadStage() {
                 AttachmentPanel("sat") { PicoTheme { SatPanel(state) { showPass(it) } } }
                 AttachmentPanel("verified") { PicoTheme { VerifiedPanel(state, verified) } }
                 AttachmentPanel("time") { PicoTheme { TimePanel(state) } }
-                AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) }) } }
+                AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) },
+                    onSetNorth = { val sc = scene; val cat = state.catalog; if (sc != null && cat != null && sc.setNorthHere()) { state.northSet = true; sc.showSkyPass(cat, state.skyPass) } }) } }
                 for (c in listOf("N", "E", "S", "W")) AttachmentPanel("sky-" + c) { PicoTheme { SkyLabel(c) } }
                 for (k in listOf("aos", "tca", "los")) AttachmentPanel("sky-" + k) { PicoTheme { PassTag(state, k) } }
             },

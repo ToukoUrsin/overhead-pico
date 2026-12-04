@@ -48,6 +48,10 @@ class AppState {
     /** The pass drawn across the room. */
     var skyPass by mutableStateOf<Pass?>(null)
     var replaying by mutableStateOf(false)
+    /** The drawn pass belongs to the latest answer (shows the "turn to find it" hint). */
+    var passFromAnswer by mutableStateOf(false)
+    /** The user aligned the sky dome's north with "Set north". */
+    var northSet by mutableStateOf(false)
 
     var question by mutableStateOf("")
     var asking by mutableStateOf(false)

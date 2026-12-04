@@ -170,6 +170,7 @@ class Ctx:
         self.selected = selected
         self.actions, self.steps = [], []
         self.passes = {}
+        self.client = "app"
 
     @property
     def topos(self): return wgs84.latlon(self.lat, self.lon)
@@ -258,34 +259,65 @@ def t_get_state(ctx, cat, norad: int, time: str = ""):
     return res, row["OBJECT_NAME"] + ": " + str(round(h)) + " km up, el " + str(round(alt.degrees)) + "° from " + ctx.name
 
 
-def _passes(ctx, cat, i, t0, days, min_max_el, limit):
+_pass_cache = {}
+
+
+def _all_passes(ctx, cat, i, t0, days):
+    """Every pass above the horizon in [t0, t0 + days], cached per satellite elements, observer and minute."""
     sat = cat.sat(i)
+    key = (int(cat.rows[i]["NORAD_CAT_ID"]), cat.rows[i]["EPOCH"], round(ctx.lat, 3), round(ctx.lon, 3), round(t0.tt * 1440), round(days, 2))
+    if key in _pass_cache: return _pass_cache[key]
     t1 = ts.tt_jd(t0.tt + days)
     times, events = sat.find_events(ctx.topos, t0, t1, altitude_degrees=0.0)
     out, cur = [], {}
+    topo = sat - ctx.topos
     for t, ev in zip(times, events):
         if ev == 0: cur = {"aos": t}
         elif ev == 1 and "aos" in cur: cur["tca"] = t
         elif ev == 2 and "tca" in cur:
             cur["los"] = t
-            topo = sat - ctx.topos
             el_max = topo.at(cur["tca"]).altaz()[0].degrees
-            if el_max >= min_max_el:
-                az = lambda tt: topo.at(tt).altaz()[1].degrees
-                sunlit = bool(sat.at(cur["tca"]).is_sunlit(eph))
-                sun_alt = (EARTH + ctx.topos).at(cur["tca"]).observe(SUN).apparent().altaz()[0].degrees
-                out.append({"aos": cur["aos"], "tca": cur["tca"], "los": cur["los"], "max_el": float(el_max),
-                            "aos_az": float(az(cur["aos"])), "los_az": float(az(cur["los"])), "visible": bool(sunlit and sun_alt < -6)})
+            out.append(dict(cur, max_el=float(el_max)))
             cur = {}
+    if len(_pass_cache) > 500: _pass_cache.clear()
+    _pass_cache[key] = out
+    return out
+
+
+def _detail(ctx, cat, i, p):
+    if "visible" in p: return p
+    sat = cat.sat(i); topo = sat - ctx.topos
+    az = lambda tt: topo.at(tt).altaz()[1].degrees
+    sunlit = bool(sat.at(p["tca"]).is_sunlit(eph))
+    sun_alt = (EARTH + ctx.topos).at(p["tca"]).observe(SUN).apparent().altaz()[0].degrees
+    p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), visible=bool(sunlit and sun_alt < -6))
+    return p
+
+
+def _passes(ctx, cat, i, t0, days, min_max_el, limit, visible_only=False):
+    out = []
+    for p in _all_passes(ctx, cat, i, t0, days):
+        if p["max_el"] < min_max_el: continue
+        _detail(ctx, cat, i, p)
+        if visible_only and not p["visible"]: continue
+        out.append(p)
         if len(out) >= limit: break
     return out
 
 
-def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: float = 10, limit: int = 5):
+def _track(ctx, cat, i, p, n=24):
+    topo = cat.sat(i) - ctx.topos
+    tt = ts.tt_jd(np.linspace(p["aos"].tt, p["los"].tt, n))
+    alt, az, _ = topo.at(tt).altaz()
+    return [[round(float(z), 1), round(float(e), 1)] for z, e in zip(az.degrees, alt.degrees)]
+
+
+def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: float = 10, limit: int = 5, visible_only: bool = False):
     i = cat.by_norad.get(int(norad))
     if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
-    days = max(0.1, min(float(days or 2), 7)); limit = max(1, min(int(limit or 5), 10))
-    ps = _passes(ctx, cat, i, ctx.t, days, float(min_max_elevation_deg or 10), limit)
+    days = max(0.1, min(float(days or 2), 10)); limit = max(1, min(int(limit or 5), 10))
+    thr = 10.0 if min_max_elevation_deg is None else max(0.0, float(min_max_elevation_deg))
+    ps = _passes(ctx, cat, i, ctx.t, days, thr, limit, bool(visible_only))
     ctx.passes[int(norad)] = ps
     res = [{"aos_utc": p["aos"].utc_iso(), "aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]),
             "los_local": ctx.local(p["los"]), "max_elevation_deg": round(p["max_el"], 1),
@@ -293,28 +325,41 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
             "naked_eye_visible": p["visible"]} for p in ps]
     ctx.actions.append({"type": "select", "norad": int(norad)})
-    name = cat.rows[i]["OBJECT_NAME"]
-    return {"norad": int(norad), "name": name, "observer": ctx.name, "passes": res}, \
-        str(len(res)) + " passes of " + name + (", first " + res[0]["aos_local"] if res else "")
+    row = cat.rows[i]; name = row["OBJECT_NAME"]
+    allp = _all_passes(ctx, cat, i, ctx.t, days)
+    out = {"norad": int(norad), "name": name, "observer": ctx.name, "searched_days": days,
+           "only_passes_peaking_above_deg": thr, "only_naked_eye_visible": bool(visible_only), "passes": res,
+           "passes_above_horizon_in_window": len(allp)}
+    if not res:
+        low = [p for p in allp if p["max_el"] < thr]
+        if low: out["note"] = "%d lower passes in this window peak below %g° (highest %.1f°)." % (len(low), thr, max(p["max_el"] for p in low))
+        elif not allp:
+            inc = float(row["INCLINATION"]); h = (1440 / float(row["MEAN_MOTION"]) / 84.49) ** (2 / 3) * 6378 - 6378
+            reach = inc + math.degrees(math.acos(6378 / (6378 + max(h, 100))))
+            out["note"] = ("This orbit (inclination %.1f°, about %d km up) never rises above the horizon at latitude %.1f°." % (inc, h, abs(ctx.lat))
+                           if abs(ctx.lat) > reach and inc < 90 else "It does not rise above the horizon in this window.")
+    what = ("visible passes" if visible_only else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
+    return out, str(len(res)) + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
 
 
 def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, time: str = ""):
+    min_elevation_deg = 10.0 if min_elevation_deg is None else max(0.0, float(min_elevation_deg))
     t = parse_time(ctx, time)
     el = look_all(cat, ctx, t)
-    cand = np.where(el > float(min_elevation_deg or 10) - 2)[0]
+    cand = np.where(el > min_elevation_deg - 2)[0]
     rows = []
     for i in cand[np.argsort(-el[cand])][:120]:
         alt, az, dist = (cat.sat(int(i)) - ctx.topos).at(t).altaz()
-        if alt.degrees >= float(min_elevation_deg or 10):
+        if alt.degrees >= min_elevation_deg:
             rows.append((alt.degrees, az.degrees, dist.km, int(i)))
     rows.sort(reverse=True)
     counts = defaultdict(int)
-    for i in np.where(el >= float(min_elevation_deg or 10))[0]: counts[cat.groups[i]] += 1
+    for i in np.where(el >= min_elevation_deg)[0]: counts[cat.groups[i]] += 1
     top = [{"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "group": cat.groups[i],
             "elevation_deg": round(a, 1), "direction": compass(z), "range_km": round(d)} for a, z, d, i in rows[:max(1, min(int(limit or 12), 40))]]
     return {"time_local": ctx.local(t), "above_elevation_deg": min_elevation_deg, "count_by_group": dict(counts),
             "total": int(sum(counts.values())), "highest": top}, \
-        str(int(sum(counts.values()))) + " objects above " + str(min_elevation_deg) + "°"
+        str(int(sum(counts.values()))) + " objects above " + ("%g" % min_elevation_deg) + "° elevation"
 
 
 def t_highlight(ctx, cat, norads: list, label: str = ""):
@@ -353,17 +398,17 @@ def t_set_observer(ctx, cat, place: str):
 def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     i = cat.by_norad.get(int(norad))
     if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
-    ps = ctx.passes.get(int(norad)) or _passes(ctx, cat, i, ctx.t, 2, 10, 5)
+    ps = ctx.passes[int(norad)] if int(norad) in ctx.passes else _passes(ctx, cat, i, ctx.t, 2, 10, 5)
     ctx.passes[int(norad)] = ps
-    if not ps: return {"error": "no pass above 10° in the next 2 days"}, "no pass to show"
+    if not ps: return {"error": "no pass to draw: call next_passes and pick one it returned"}, "no pass to show"
     p = ps[max(0, min(int(pass_index or 0), len(ps) - 1))]
     ctx.actions.append({"type": "show_pass", "norad": int(norad), "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
-                        "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1)})
+                        "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1), "track": _track(ctx, cat, i, p)})
     drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
              "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
              "naked_eye_visible": p["visible"]}
     return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
-            "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass across the room"
+            "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass" + (" across the room" if ctx.client != "web" else " on the sky chart")
 
 
 TOOLS = {
@@ -371,8 +416,8 @@ TOOLS = {
         {"query": {"type": "string"}, "group": {"type": "string", "enum": ["", "station", "starlink", "oneweb", "kuiper", "gnss", "iridium", "other"]}, "limit": {"type": "integer"}}, []),
     "get_state": (t_get_state, "Current (or given-time) position of one satellite via SGP4: subpoint, altitude, speed, sunlit, and elevation/azimuth from the observer. Also selects it on the globe.",
         {"norad": {"type": "integer"}, "time": {"type": "string", "description": "ISO UTC; default = app clock"}}, ["norad"]),
-    "next_passes": (t_next_passes, "Upcoming passes of one satellite over the observer (Skyfield): rise/culmination/set in local time, max elevation, directions, naked-eye visibility.",
-        {"norad": {"type": "integer"}, "days": {"type": "number"}, "min_max_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}}, ["norad"]),
+    "next_passes": (t_next_passes, "Upcoming passes of one satellite over the observer (Skyfield): rise/culmination/set in local time, max elevation, directions, naked-eye visibility. Says which elevation threshold it used and notes lower passes or an orbit that never rises here.",
+        {"norad": {"type": "integer"}, "days": {"type": "number", "description": "search window, up to 10"}, "min_max_elevation_deg": {"type": "number", "description": "only passes peaking above this elevation; default 10, 0 = every pass above the horizon"}, "limit": {"type": "integer"}, "visible_only": {"type": "boolean", "description": "only passes where the satellite is sunlit against a dark sky (naked-eye visible)"}}, ["norad"]),
     "whats_overhead": (t_whats_overhead, "Every catalogued object above an elevation over the observer right now (or at a time): counts by group and the highest ones.",
         {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}, "time": {"type": "string"}}, []),
     "highlight": (t_highlight, "Mark up to 40 satellites on the globe in the headset with a label.",
@@ -389,14 +434,17 @@ TOOL_SPECS = [{"type": "function", "function": {"name": n, "description": d, "pa
               for n, (_, d, p, req) in TOOLS.items()]
 
 SYSTEM = """You are Overhead, a satellite guide inside a PICO mixed-reality headset. The user sees a live globe of every
-active satellite on their table and can see passes drawn across their room.
+active satellite in front of them and can see passes drawn on a sky dome around them.
 Rules:
-- Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory.
-- Resolve names with search_catalog first unless you already have the NORAD id.
-- When the user asks when or where to see something, call next_passes, then show_pass for the pass you will talk about (the next one unless a later one is naked-eye visible). Your answer must give the times of exactly the pass you drew.
+- Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory, and never say something can be seen unless a tool returned a pass for it.
+- Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
+- When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
+- When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation.
+- If next_passes returns no passes, report its note (lower passes, or an orbit that never rises here) and the threshold it used.
 - Use highlight/filter_groups to make the globe match your answer. Use set_time for fast-forward or "what will it look like at".
 - Answer in at most 60 words, plain sentences, times in the observer's local time (HH:MM). No markdown, no lists.
-Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local}. Selected satellite: {selected}."""
+{client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local}. Selected satellite: {selected}."""
+WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe or room here, and the drawn pass appears as a sky chart. Do not mention the globe, the room or highlighting.\n"
 
 client = None
 def llm():
@@ -408,7 +456,7 @@ def llm():
 
 def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=7):
     cat = catalog()
-    msgs = [{"role": "system", "content": SYSTEM.format(name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), selected=ctx.selected or "none")}]
+    msgs = [{"role": "system", "content": SYSTEM.format(client=WEB_NOTE if ctx.client == "web" else "", name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), selected=ctx.selected or "none")}]
     for h in (history or [])[-4:]:
         msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
     msgs.append({"role": "user", "content": question[:600]})
@@ -437,7 +485,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=7):
 app = FastAPI(title="Overhead")
 _hits = defaultdict(deque)
 _day = {"d": "", "n": 0}
-PER_IP_HOUR, PER_DAY = 40, 600
+PER_IP_HOUR, PER_DAY = 60, 800
 
 
 def limit(ip: str):
@@ -457,15 +505,18 @@ class AskIn(BaseModel):
     sim_time: str | None = None
     selected: int | None = None
     history: list = []
+    client: str = "app"
 
 
 @app.post("/api/ask")
 def ask(body: AskIn, request: Request):
+    if not body.question.strip(): raise HTTPException(400, "Ask a question first.")
     limit(request.headers.get("fly-client-ip") or (request.client.host if request.client else "?"))
     try: st = datetime.fromisoformat(body.sim_time.replace("Z", "+00:00")) if body.sim_time else datetime.now(timezone.utc)
     except Exception: st = datetime.now(timezone.utc)
     if st.tzinfo is None: st = st.replace(tzinfo=timezone.utc)
     ctx = Ctx(body.observer or {}, st, body.selected)
+    ctx.client = "web" if body.client == "web" else "app"
     t0 = time.perf_counter()
     try:
         answer = run_agent(body.question, ctx, body.history)

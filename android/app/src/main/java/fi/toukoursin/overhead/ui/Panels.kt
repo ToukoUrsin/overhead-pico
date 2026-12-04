@@ -60,13 +60,13 @@ fun Card(width: Dp, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun Eyebrow(text: String) = Text(text.uppercase(Locale.ROOT), color = Ink.faint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+fun Eyebrow(text: String) = Text(text.uppercase(Locale.ROOT), color = Ink.faint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
 
 @Composable
-fun Title(text: String) = Text(text, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+fun Title(text: String) = Text(text, color = Ink.ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-fun Body(text: String, color: Color = Ink.ink, size: Int = 16) = Text(text, color = color, fontSize = size.sp, lineHeight = (size * 1.4).sp)
+fun Body(text: String, color: Color = Ink.ink, size: Int = 18) = Text(text, color = color, fontSize = size.sp, lineHeight = (size * 1.4).sp)
 
 @Composable
 fun Pill(label: String, active: Boolean = false, onClick: () -> Unit) {
@@ -82,8 +82,8 @@ fun Pill(label: String, active: Boolean = false, onClick: () -> Unit) {
 @Composable
 fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Text(value, color = Ink.ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-        Text(label, color = Ink.soft, fontSize = 12.sp)
+        Text(value, color = Ink.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = Ink.soft, fontSize = 14.sp)
     }
 }
 
@@ -111,16 +111,16 @@ val QUICK = listOf(
 
 @Composable
 fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
-    Card(500.dp) {
+    Card(540.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(Ink.accent, CircleShape))
             Spacer(Modifier.width(10.dp))
-            Text("Overhead", color = Ink.ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+            Text("Overhead", color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
         }
         Body(state.observer.name + " · " + fmtTime(state.simJd(), state.observer.tz, "EEE d MMM HH:mm") +
             (if (state.isLive) " · live" else " · simulated ×" + state.rate.roundToInt()), Ink.soft, 15)
         if (state.answer.isEmpty() && state.steps.isEmpty())
-            Body("Tap a question below or type your own. Drag the Earth to spin it; tap a highlighted satellite to select it.", Ink.soft, 14)
+            Body("Tap a question below or type your own. Drag the Earth to spin it; tap a highlighted satellite to select it.", Ink.soft, 16)
         TextField(
             value = state.question,
             onValueChange = { state.question = it },
@@ -134,7 +134,7 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (q in QUICK) {
-                Text(q, color = Ink.soft, fontSize = 15.sp, modifier = Modifier
+                Text(q, color = Ink.soft, fontSize = 17.sp, modifier = Modifier
                     .clickable { state.question = q; onAsk(q) }
                     .semantics { contentDescription = q }
                     .padding(vertical = 4.dp))
@@ -142,12 +142,10 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
         }
         if (state.answer.isNotEmpty() || state.agentError != null) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
-            state.agentError?.let { Body("Agent unavailable: " + it.take(160), Ink.accent, 14) }
-            if (state.answer.isNotEmpty()) Body(state.answer, Ink.ink, 17)
-            state.skyPass?.let { p ->
-                val a = ((p.tcaAzDeg % 360) + 360) % 360
-                val where = when { a < 45 || a >= 315 -> "ahead of you"; a < 135 -> "to your right"; a < 225 -> "behind you"; else -> "to your left" }
-                Body("The pass is drawn on the sky around you: look " + where + " (" + Astro.compass(p.tcaAzDeg) + ").", Ink.accent, 14)
+            state.agentError?.let { Body("Agent unavailable: " + it.take(160), Ink.accent, 16) }
+            if (state.answer.isNotEmpty()) Body(state.answer, Ink.ink, 19)
+            state.skyPass?.takeIf { state.passFromAnswer }?.let { p ->
+                Body("The pass is drawn on the sky around you: it peaks in the " + Astro.compass(p.tcaAzDeg) + ", " + p.maxElDeg.roundToInt() + "° up. Turn to find it.", Ink.accent, 16)
             }
         }
     }
@@ -155,17 +153,17 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
 
 @Composable
 fun TracePanel(state: AppState) {
-    Card(500.dp) {
+    Card(540.dp) {
         Eyebrow("What the agent did")
-        if (state.steps.isEmpty()) Body("Tool calls appear here: catalogue search, SGP4 states, pass prediction. Each one moves the globe.", Ink.soft, 14)
+        if (state.steps.isEmpty()) Body("Tool calls appear here: catalogue search, SGP4 states, pass prediction. Each one moves the globe.", Ink.soft, 16)
         for (s in state.steps.takeLast(7)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(s.tool, color = Ink.accent, fontSize = 14.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(130.dp))
+                Text(s.tool, color = Ink.accent, fontSize = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(150.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(s.args.take(70), color = Ink.soft, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text(s.summary.take(110), color = Ink.ink, fontSize = 14.sp)
+                    Text(s.args.take(70), color = Ink.soft, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+                    Text(s.summary.take(110), color = Ink.ink, fontSize = 16.sp)
                 }
-                Text(s.ms.toString() + " ms", color = Ink.faint, fontSize = 12.sp)
+                Text(s.ms.toString() + " ms", color = Ink.faint, fontSize = 14.sp)
             }
         }
     }
@@ -175,11 +173,11 @@ fun TracePanel(state: AppState) {
 fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
     val cat = state.catalog
     val sat = state.selected?.let { cat?.byNorad(it) }
-    Card(440.dp) {
+    Card(480.dp) {
         Eyebrow("Selected")
         if (sat == null) { Body("Tap a highlighted satellite, or ask about one.", Ink.soft); return@Card }
         Title(sat.name)
-        Body("NORAD " + sat.norad + " · " + sat.intlDes + " · " + sat.group.label, Ink.soft, 13)
+        Body("NORAD " + sat.norad + " · " + sat.intlDes + " · " + sat.group.label, Ink.soft, 15)
         val live = state.selectedLive
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             Stat("altitude", live?.let { it.altKm.roundToInt().toString() + " km" } ?: "–")
@@ -191,17 +189,17 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
             Stat("inclination", String.format(Locale.ROOT, "%.1f°", sat.el.inclinationDeg))
             Stat("elements age", String.format(Locale.ROOT, "%.0f h", (state.simJd() - sat.el.epochJd) * 24))
         }
-        Body(if (live?.sunlit == true) "In sunlight now" else "In Earth's shadow now", Ink.soft, 13)
+        Body(if (live?.sunlit == true) "In sunlight now" else "In Earth's shadow now", Ink.soft, 15)
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
         Eyebrow("Next passes over " + state.observer.name)
         val now = state.simJd()
-        if (state.selectedPasses.isEmpty()) Body("No pass above 10° in the next 2 days.", Ink.soft, 14)
+        if (state.selectedPasses.isEmpty()) Body("No pass peaking above 10° in the next 2 days.", Ink.soft, 16)
         for (p in state.selectedPasses.take(4)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth().clickable { onShowPass(p) }.semantics { contentDescription = "Show pass " + fmtTime(p.aosJd, state.observer.tz) }.padding(vertical = 4.dp)) {
-                Text(fmtTime(p.aosJd, state.observer.tz), color = Ink.ink, fontSize = 16.sp, modifier = Modifier.width(110.dp))
-                Text(p.maxElDeg.roundToInt().toString() + "° max · " + Astro.compass(p.aosAzDeg) + "→" + Astro.compass(p.losAzDeg), color = Ink.soft, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text(if (p.visible) "visible" else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 13.sp)
+                Text(fmtTime(p.aosJd, state.observer.tz), color = Ink.ink, fontSize = 18.sp, modifier = Modifier.width(120.dp))
+                Text(p.maxElDeg.roundToInt().toString() + "° max · " + Astro.compass(p.aosAzDeg) + "→" + Astro.compass(p.losAzDeg), color = Ink.soft, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(if (p.visible) "visible" else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 15.sp)
             }
         }
     }
@@ -211,21 +209,21 @@ class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sat
 
 @Composable
 fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
-    Card(440.dp) {
+    Card(480.dp) {
         Eyebrow("Verified")
         nums?.let {
-            Body(String.format(Locale.ROOT, "On-device SGP4 (Kotlin) matches the reference propagator to %.0f µm over %,d test points.", it.sgp4MaxErrKm * 1e9, it.sgp4Points), Ink.ink, 14)
+            Body(String.format(Locale.ROOT, "On-device SGP4 (Kotlin) matches the reference propagator to %.0f µm over %,d test points.", it.sgp4MaxErrKm * 1e9, it.sgp4Points), Ink.ink, 16)
             if (it.passMedianErrS != null)
-                Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. Without tools the same model gave a time in %d of %d tries.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.baselineAsked), Ink.ink, 14)
+                Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. Without tools the same model gave a time in %d of %d tries.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.baselineAsked), Ink.ink, 16)
         }
         val cat = state.catalog
         if (cat != null) {
-            Body(String.format(Locale.ROOT, "%,d objects from CelesTrak GP · median element age %.0f h", cat.sats.size, cat.medianAgeHours(state.simJd())), Ink.soft, 13)
-            Body(String.format(Locale.ROOT, "%,d satellites propagated in %.0f ms on this headset", state.drawnCount, state.propagateMs), Ink.soft, 13)
-        } else Body(state.catalogStatus, Ink.soft, 13)
-        state.crossCheck?.let { Body(it, Ink.ok, 13) }
-        Body("Globe to scale up to low orbit; higher orbits are drawn closer in.", Ink.faint, 12)
-        Body(state.placement, Ink.faint, 12)
+            Body(String.format(Locale.ROOT, "%,d objects from CelesTrak GP · median element age %.0f h", cat.sats.size, cat.medianAgeHours(state.simJd())), Ink.soft, 15)
+            Body(String.format(Locale.ROOT, "%,d satellites propagated in %.0f ms on this device", state.drawnCount, state.propagateMs), Ink.soft, 15)
+        } else Body(state.catalogStatus, Ink.soft, 15)
+        state.crossCheck?.let { Body(it, Ink.ok, 15) }
+        Body("Globe to scale up to low orbit; higher orbits are drawn closer in.", Ink.faint, 14)
+        Body(state.placement, Ink.faint, 14)
     }
 }
 
@@ -270,7 +268,7 @@ fun PassTag(state: AppState, which: String) {
 }
 
 @Composable
-fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit) {
+fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit, onSetNorth: () -> Unit) {
     val p = state.skyPass ?: return
     val sat = state.catalog?.byNorad(p.norad)
     Card(420.dp) {
@@ -281,9 +279,10 @@ fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit) {
             ", sets in the " + Astro.compass(p.losAzDeg) + ".", Ink.ink, 16)
         Body((if (p.visible) "Sunlit against a dark sky: visible to the naked eye. " else "Not sunlit against a dark sky; not naked-eye visible. ") +
             fmtIn(p.aosJd, state.simJd()).replaceFirstChar { it.uppercase() } + ".", if (p.visible) Ink.ok else Ink.soft, 14)
-        Body("North is where you faced at launch (the headset has no compass).", Ink.faint, 12)
+        Body(if (state.northSet) "North set by you. Face north again and tap Set north to realign." else "North is where you faced at launch (the headset has no compass). Face true north and tap Set north to align the sky.", Ink.faint, 14)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(if (state.replaying) "Replaying…" else "Replay pass", active = true) { if (!state.replaying) onReplay() }
+            Pill("Set north") { onSetNorth() }
             Pill("Close") { onClose() }
         }
     }
