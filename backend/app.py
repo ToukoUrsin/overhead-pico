@@ -165,7 +165,7 @@ class Ctx:
     def __init__(self, obs, sim_time, selected):
         self.name = obs.get("name") or "Helsinki"
         self.lat = float(obs.get("lat", 60.1699)); self.lon = float(obs.get("lon", 24.9384))
-        self.tz = obs.get("tz") or "UTC"
+        self.tz = obs.get("tz") or ("UTC" if obs.get("name") else "Europe/Helsinki")
         self.t = ts.from_datetime(sim_time)
         self.selected = selected
         self.actions, self.steps = [], []
