@@ -9,6 +9,13 @@ if os.path.exists(p("android", "out", "sgp4-report.json")):
     nums["sgp4_max_position_error_km"] = max(s[k]["max_position_error_km"] for k in ("active", "vallado") if k in s)
     nums["sgp4_points"], nums["sgp4_satellites"] = s["points_compared"], s["satellites"]
     nums["sgp4_report"] = s
+if os.path.exists(p("android", "out", "passes-report.json")):
+    pr = json.load(open(p("android", "out", "passes-report.json")))
+    nums.update({"pass_finder_reference_passes": pr["reference_passes"], "pass_finder_matched": pr["matched"],
+                 "pass_finder_missed_peaking_above_1_deg": pr["missed_peaking_above_1_deg"],
+                 "pass_finder_satellites": pr["satellites"], "pass_finder_cities": pr["cities"], "pass_finder_days": pr["days"],
+                 "pass_finder_rise_median_s": round(pr["rise_median_s"], 3), "pass_finder_rise_max_s": round(pr["rise_max_s"], 3),
+                 "pass_finder_max_elevation_diff_deg": round(pr["max_elevation_max_diff_deg"], 3), "pass_finder_report": pr})
 r = json.load(open(p("eval", "results.json")))
 # Earlier baseline (no-tools) runs are kept and pooled, so a lucky or unlucky run is not cherry-picked.
 prior = json.load(open(p("eval", "baseline_prior.json"))) if os.path.exists(p("eval", "baseline_prior.json")) else []
@@ -22,9 +29,9 @@ nums.update({
     "baseline_asked": sum(x["asked"] for x in prior) + r["no_tools"]["asked"],
     "baseline_errors_days": [round(x["no_tools"]["error_s"] / 86400, 1) for x in r["rows"] if x["no_tools"]["error_s"] is not None],
     "eval_model": r["model"], "eval_catalog": r["catalog"],
-    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in " + str(r["no_tools"]["answered"]) + " of " + str(r["no_tools"]["asked"]) + " cases in this run.",
+    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the same model gave a rise time in " + str(sum(x["answered"] for x in prior) + r["no_tools"]["answered"]) + " of " + str(sum(x["asked"] for x in prior) + r["no_tools"]["asked"]) + " tries over " + str(len(prior) + 1) + " runs.",
 })
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))
 shutil.copy(p("numbers.json"), p("android", "app", "src", "main", "assets", "verified.json"))
-print(json.dumps({k: v for k, v in nums.items() if k != "sgp4_report"}, indent=1))
+print(json.dumps({k: v for k, v in nums.items() if not k.endswith("_report")}, indent=1))

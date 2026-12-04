@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Overhead · every satellite above you, on your table</title>
-<meta name="description" content="Overhead is a PICO mixed-reality app: a live globe of every active satellite, an AI agent with real orbital tools, and passes drawn across your room.">
+<title>Overhead · every satellite above you, in your room</title>
+<meta name="description" content="Overhead is a PICO mixed-reality app: a globe of every active satellite, an AI agent with real orbital tools, and passes drawn on the sky around you.">
 <style>
   :root { --paper:#f7f7f3; --ink:#16181b; --soft:#5e646b; --faint:#9aa0a6; --line:rgba(22,24,27,.12); --accent:#d9480f; --ok:#2b8a3e; }
   * { box-sizing:border-box; }
@@ -34,6 +34,20 @@
   .trace { font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--soft); display:grid; gap:6px; }
   .trace div { display:grid; grid-template-columns:150px 1fr 60px; gap:12px; border-top:1px solid var(--line); padding-top:6px; }
   .trace b { color:var(--accent); font-weight:500; }
+  .trace .ms { text-align:right; }
+  .err { color:var(--accent); }
+  .sky { display:grid; grid-template-columns:minmax(220px,300px) 1fr; gap:20px; align-items:center; border-top:1px solid var(--line); padding-top:16px; }
+  .sky svg { width:100%; height:auto; display:block; }
+  .sky p { margin:0 0 6px; }
+  .chip:disabled, button:disabled { opacity:.55; cursor:default; }
+  @media (max-width:600px) {
+    main { padding:36px 16px 64px; }
+    .ask input, .ask .place { flex:1 1 100%; }
+    .ask button.primary { flex:1 1 100%; }
+    .trace div { grid-template-columns:1fr auto; }
+    .trace div span:first-of-type { grid-column:1 / -1; order:3; }
+    .sky { grid-template-columns:1fr; }
+  }
   .grid3 { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
   .grid3 h3 { margin:0 0 6px; font-size:17px; }
   .grid3 p { margin:0; color:var(--soft); }
@@ -47,8 +61,8 @@
 <body>
 <main>
   <header><span class="dot"></span>Overhead</header>
-  <h1>Every satellite above you, on your table.</h1>
-  <p class="lede">A mixed-reality app for PICO. A live globe of <span id="count">every active</span> satellite sits in your room, an AI agent answers questions with real orbital tools, and when you ask where to look, the pass is drawn across your actual ceiling.</p>
+  <h1>Every satellite above you, in your room.</h1>
+  <p class="lede">A mixed-reality app for PICO. A globe of <span id="count">every active satellite</span> sits in your room, an AI agent answers questions with real orbital tools, and when you ask where to look, the pass is drawn on the sky around you.</p>
   <div class="row">
     <a class="btn primary" href="https://github.com/ToukoUrsin/overhead-pico/releases/latest">Download the APK</a>
     <a class="btn ghost" href="https://github.com/ToukoUrsin/overhead-pico">Source code</a>
@@ -58,7 +72,7 @@
   <section>
     <div class="eyebrow">Try the agent</div>
     <h2>Ask about the sky over any place.</h2>
-    <p class="muted">This is the same agent the headset calls. Each answer shows the tool calls behind it; in the headset those calls also move the globe and draw passes in your room.</p>
+    <p class="muted">This is the same agent the headset calls. Each answer shows the tool calls behind it. Here a pass is drawn on a sky chart; in the headset the same call draws it on the sky around you and moves the globe.</p>
     <div class="card ask">
       <form id="f">
         <input id="q" placeholder="When can I see the ISS from here?" maxlength="600" aria-label="Question">
@@ -67,6 +81,7 @@
       </form>
       <div class="chips" id="chips"></div>
       <div class="answer" id="a" aria-live="polite"></div>
+      <div class="sky" id="sky" hidden></div>
       <div class="trace" id="t"></div>
     </div>
   </section>
@@ -74,9 +89,9 @@
   <section>
     <div class="eyebrow">How it works</div>
     <div class="grid3">
-      <div><h3>Real orbits on the headset</h3><p>The app propagates the whole CelesTrak catalogue with its own Kotlin port of SGP4, twice a second, and draws it on a textured Earth that turns with sidereal time.</p></div>
+      <div><h3>Real orbits on the device</h3><p>The app propagates every object in CelesTrak's active catalogue with its own Kotlin port of SGP4, twice a second, and draws it on a textured Earth that turns with sidereal time. It also finds passes itself.</p></div>
       <div><h3>An agent with tools, not guesses</h3><p>The agent may only state numbers that come from its tools: catalogue search, SGP4 state, Skyfield pass prediction, what is overhead, geocoding. Its tool calls also drive the scene.</p></div>
-      <div><h3>The sky, in your room</h3><p>Ask where to look and the pass is drawn as an arc on a sky dome around you, with a spatial sound moving along it. The headset recomputes the pass itself and shows how far it is from the agent's answer.</p></div>
+      <div><h3>The sky, in your room</h3><p>Ask where to look and the pass is drawn as an arc on a sky dome around you, with a spatial sound moving along it. Face north and tap Set north to line it up with the real sky. The app recomputes the pass itself and shows how far it is from the agent's answer.</p></div>
     </div>
   </section>
 
@@ -88,44 +103,86 @@
 
   <footer>
     Built by Touko Ursin with AI agents (Claude). MIT licence.<br>
-    Data: orbital elements from <a href="https://celestrak.org">CelesTrak</a> (GP, group "active"); Earth imagery NASA Blue Marble Next Generation (public domain); place search by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>. SGP4 port based on python-sgp4 by Brandon Rhodes (MIT); passes by <a href="https://rhodesmill.org/skyfield/">Skyfield</a>.
+    Data: orbital elements from <a href="https://celestrak.org">CelesTrak</a> (GP, group "active": a bundled snapshot, with single satellites refreshed from CelesTrak when asked about); Earth imagery NASA Blue Marble Next Generation (public domain); place search by <a href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</a>. SGP4 port based on python-sgp4 by Brandon Rhodes (MIT); passes by <a href="https://rhodesmill.org/skyfield/">Skyfield</a>.
   </footer>
 </main>
 <script>
 const Q = ["When can I see the ISS from here?", "What is overhead right now?", "Show me every GPS satellite", "How high is the Chinese space station?"];
-const chips = document.getElementById('chips');
-Q.forEach(q => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = q; b.type = 'button'; b.onclick = () => { document.getElementById('q').value = q; ask(); }; chips.appendChild(b); });
+const $id = id => document.getElementById(id);
+const chips = $id('chips');
+Q.forEach(q => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = q; b.type = 'button'; b.onclick = () => { $id('q').value = q; ask(); }; chips.appendChild(b); });
 let obs = {name: 'Helsinki', lat: 60.1699, lon: 24.9384, tz: 'Europe/Helsinki'};
 async function geocode(name) {
-  if (name.trim().toLowerCase() === obs.name.toLowerCase()) return obs;
+  name = name.trim();
+  if (!name) throw new Error('Type a place, for example Helsinki.');
+  if (name.toLowerCase() === obs.name.toLowerCase()) return obs;
   const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=' + encodeURIComponent(name));
   const h = ((await r.json()).results || [])[0];
-  if (h) obs = {name: h.name, lat: h.latitude, lon: h.longitude, tz: h.timezone || 'UTC'};
+  if (!h) throw new Error('No place called "' + name + '" found. Try a city name.');
+  obs = {name: h.name, lat: h.latitude, lon: h.longitude, tz: h.timezone || 'UTC'};
   return obs;
 }
-async function ask() {
-  const q = document.getElementById('q').value.trim() || Q[0];
-  const a = document.getElementById('a'), t = document.getElementById('t'), go = document.getElementById('go');
-  go.disabled = true; go.textContent = 'Thinking…'; a.textContent = ''; t.innerHTML = '';
-  try {
-    const o = await geocode(document.getElementById('place').value);
-    const r = await fetch('/api/ask', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({question: q, observer: o, sim_time: new Date().toISOString()})});
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || r.statusText);
-    a.textContent = j.answer; a.classList.add('live');
-    for (const s of j.steps) { const d = document.createElement('div'); d.innerHTML = '<b></b><span></span><span></span>'; d.children[0].textContent = s.tool; d.children[1].textContent = s.summary; d.children[2].textContent = s.ms + ' ms'; t.appendChild(d); }
-    const set = j.actions.find(x => x.type === 'set_observer'); if (set) { obs = {name: set.name, lat: set.lat, lon: set.lon, tz: set.tz}; document.getElementById('place').value = set.name; }
-  } catch (e) { a.textContent = 'The agent is unavailable: ' + e.message; }
-  go.disabled = false; go.textContent = 'Ask';
+const DIRS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const compass = az => DIRS[Math.round(((az % 360) + 360) % 360 / 22.5) % 16];
+const hm = (iso, tz) => new Date(iso).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: tz});
+const day = (iso, tz) => new Date(iso).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: tz});
+function skyChart(p, name, tz) {
+  const R = 120, c = 140, NS = 'http://www.w3.org/2000/svg';
+  const xy = ([az, el]) => { const r = R * (90 - Math.max(0, el)) / 90, a = az * Math.PI / 180; return [c + r * Math.sin(a), c - r * Math.cos(a)]; };
+  let g = '<circle cx="140" cy="140" r="120" fill="#fff" stroke="rgba(22,24,27,.25)"/>';
+  for (const e of [30, 60]) g += '<circle cx="140" cy="140" r="' + (R * (90 - e) / 90) + '" fill="none" stroke="rgba(22,24,27,.1)"/>';
+  g += '<line x1="20" y1="140" x2="260" y2="140" stroke="rgba(22,24,27,.08)"/><line x1="140" y1="20" x2="140" y2="260" stroke="rgba(22,24,27,.08)"/>';
+  for (const [t, x, y] of [['N', 140, 13], ['E', 270, 145], ['S', 140, 278], ['W', 10, 145]]) g += '<text x="' + x + '" y="' + y + '" text-anchor="middle" font-size="12" font-weight="600" fill="#5e646b">' + t + '</text>';
+  g += '<text x="146" y="' + (140 - R * 60 / 90 + 12) + '" font-size="9" fill="#9aa0a6">30°</text><text x="146" y="' + (140 - R * 30 / 90 + 12) + '" font-size="9" fill="#9aa0a6">60°</text>';
+  const pts = p.track.map(xy);
+  g += '<polyline points="' + pts.map(q => q.map(v => v.toFixed(1)).join(',')).join(' ') + '" fill="none" stroke="#d9480f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>';
+  const peak = p.track.reduce((m, q) => q[1] > m[1] ? q : m, p.track[0]);
+  const [a0, a1, ap] = [pts[0], pts[pts.length - 1], xy(peak)];
+  g += '<circle cx="' + a0[0] + '" cy="' + a0[1] + '" r="4" fill="#fff" stroke="#d9480f" stroke-width="2"/>';
+  g += '<circle cx="' + ap[0] + '" cy="' + ap[1] + '" r="5" fill="#d9480f"/>';
+  g += '<circle cx="' + a1[0] + '" cy="' + a1[1] + '" r="4" fill="#d9480f"/>';
+  const box = $id('sky');
+  box.innerHTML = '<svg viewBox="0 0 280 280" role="img"></svg><div></div>';
+  box.children[0].innerHTML = g;
+  box.children[0].setAttribute('aria-label', 'Sky chart of the ' + name + ' pass: rises in the ' + compass(p.track[0][0]) + ', peaks ' + Math.round(p.max_el) + '° up in the ' + compass(peak[0]) + ', sets in the ' + compass(p.track[p.track.length - 1][0]));
+  const d = box.children[1];
+  const line = (t, cls) => { const e = document.createElement('p'); e.textContent = t; if (cls) e.className = cls; d.appendChild(e); };
+  line(name + ', ' + day(p.aos, tz));
+  line('Rises ' + hm(p.aos, tz) + ' in the ' + compass(p.track[0][0]) + ' · highest ' + hm(p.tca, tz) + ', ' + Math.round(p.max_el) + '° up in the ' + compass(peak[0]) + ' · sets ' + hm(p.los, tz) + ' in the ' + compass(p.track[p.track.length - 1][0]), 'muted');
+  line('Sky chart: the centre is straight up, the edge is the horizon, north at the top. Times in ' + tz + '.', 'muted');
+  box.hidden = false;
 }
-document.getElementById('f').onsubmit = e => { e.preventDefault(); ask(); };
-fetch('/api/health').then(r => r.json()).then(j => { document.getElementById('count').textContent = j.objects.toLocaleString('en'); }).catch(() => {});
+let busy = false;
+function setBusy(on) { busy = on; const go = $id('go'); go.disabled = on; go.textContent = on ? 'Thinking…' : 'Ask'; chips.querySelectorAll('button').forEach(b => b.disabled = on); }
+async function ask() {
+  if (busy) return;
+  const q = $id('q').value.trim();
+  const a = $id('a'), t = $id('t'), sky = $id('sky');
+  a.classList.remove('err');
+  if (!q) { a.textContent = 'Type a question, or tap one of the examples.'; a.classList.add('err'); return; }
+  setBusy(true); a.textContent = ''; t.innerHTML = ''; sky.hidden = true; sky.innerHTML = '';
+  try {
+    const o = await geocode($id('place').value);
+    const r = await fetch('/api/ask', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({question: q, observer: o, sim_time: new Date().toISOString(), client: 'web'})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ('the server said ' + r.status));
+    a.textContent = j.answer; a.classList.add('live');
+    for (const st of j.steps) { const d = document.createElement('div'); d.innerHTML = '<b></b><span></span><span class="ms"></span>'; d.children[0].textContent = st.tool; d.children[1].textContent = st.summary; d.children[2].textContent = st.ms + ' ms'; t.appendChild(d); }
+    const set = j.actions.find(x => x.type === 'set_observer'); if (set) { obs = {name: set.name, lat: set.lat, lon: set.lon, tz: set.tz}; $id('place').value = set.name; }
+    const sp = j.actions.filter(x => x.type === 'show_pass' && x.track && x.track.length > 1).pop();
+    if (sp) { const hl = j.actions.find(x => x.type === 'highlight'); skyChart(sp, sp.name || (hl && hl.label) || ('NORAD ' + sp.norad), obs.tz); }
+  } catch (e) { a.textContent = e.message.startsWith('No place') || e.message.startsWith('Type') ? e.message : 'The agent is unavailable: ' + e.message; a.classList.add('err'); }
+  setBusy(false);
+}
+$id('f').onsubmit = e => { e.preventDefault(); ask(); };
+fetch('/api/health').then(r => r.json()).then(j => { if (j.objects) $id('count').textContent = 'all ' + j.objects.toLocaleString('en') + ' active satellites'; }).catch(() => {});
 fetch('/api/numbers').then(r => r.json()).then(n => {
-  const box = document.getElementById('nums'), add = (v, l) => { const d = document.createElement('div'); d.className = 'card'; d.innerHTML = '<div class="num"></div><div class="muted"></div>'; d.children[0].textContent = v; d.children[1].textContent = l; box.appendChild(d); };
-  if (n.sgp4_max_position_error_km != null) add(Math.round(n.sgp4_max_position_error_km * 1e9) + ' µm', 'largest position difference between the headset\'s Kotlin SGP4 and the python-sgp4 reference, over ' + n.sgp4_points.toLocaleString('en') + ' test points');
+  const box = $id('nums'), add = (v, l) => { const d = document.createElement('div'); d.className = 'card'; d.innerHTML = '<div class="num"></div><div class="muted"></div>'; d.children[0].textContent = v; d.children[1].textContent = l; box.appendChild(d); };
+  if (n.sgp4_max_position_error_km != null) add(Math.round(n.sgp4_max_position_error_km * 1e9) + ' µm', 'largest position difference between the app\'s Kotlin SGP4 and the python-sgp4 reference, over ' + n.sgp4_points.toLocaleString('en') + ' test points');
+  if (n.pass_finder_rise_median_s != null) add(n.pass_finder_rise_median_s.toFixed(2) + ' s', 'median rise-time difference between the app\'s own pass finder and Skyfield, over ' + n.pass_finder_matched.toLocaleString('en') + ' passes (' + n.pass_finder_satellites + ' satellites, ' + n.pass_finder_cities + ' cities, ' + n.pass_finder_days + ' days); largest ' + n.pass_finder_rise_max_s.toFixed(2) + ' s');
   if (n.agent_pass_median_error_s != null) add(n.agent_pass_median_error_s.toFixed(2) + ' s', 'median difference between the agent\'s pass rise times and Skyfield, ' + n.agent_answered + ' of ' + n.pass_questions + ' questions answered');
-  if (n.baseline_answered != null) add(n.baseline_answered + ' of ' + n.pass_questions, 'questions where the same model without tools gave a rise time at all' + (n.baseline_errors_days && n.baseline_errors_days.length ? ' (off by ' + n.baseline_errors_days.join(', ') + ' days)' : ''));
-  if (n.note) document.getElementById('numsnote').textContent = n.note;
+  if (n.baseline_answered != null) add(n.baseline_answered + ' of ' + (n.baseline_asked || n.pass_questions), 'tries where the same model without tools gave a rise time at all' + (n.baseline_runs ? ', over ' + n.baseline_runs.length + ' runs' : ''));
+  if (n.note) $id('numsnote').textContent = n.note;
 }).catch(() => {});
 </script>
 </body>

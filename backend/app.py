@@ -402,7 +402,7 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     ctx.passes[int(norad)] = ps
     if not ps: return {"error": "no pass to draw: call next_passes and pick one it returned"}, "no pass to show"
     p = ps[max(0, min(int(pass_index or 0), len(ps) - 1))]
-    ctx.actions.append({"type": "show_pass", "norad": int(norad), "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
+    ctx.actions.append({"type": "show_pass", "norad": int(norad), "name": cat.rows[i]["OBJECT_NAME"], "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
                         "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1), "track": _track(ctx, cat, i, p)})
     drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
              "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
@@ -412,7 +412,7 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
 
 
 TOOLS = {
-    "search_catalog": (t_search_catalog, "Search the live CelesTrak catalogue of active satellites by name, NORAD id or common name (ISS, Hubble, Tiangong), optionally within a group. Returns NORAD ids.",
+    "search_catalog": (t_search_catalog, "Search the CelesTrak catalogue of active satellites by name, NORAD id or common name (ISS, Hubble, Tiangong), optionally within a group. Returns NORAD ids.",
         {"query": {"type": "string"}, "group": {"type": "string", "enum": ["", "station", "starlink", "oneweb", "kuiper", "gnss", "iridium", "other"]}, "limit": {"type": "integer"}}, []),
     "get_state": (t_get_state, "Current (or given-time) position of one satellite via SGP4: subpoint, altitude, speed, sunlit, and elevation/azimuth from the observer. Also selects it on the globe.",
         {"norad": {"type": "integer"}, "time": {"type": "string", "description": "ISO UTC; default = app clock"}}, ["norad"]),
@@ -444,7 +444,7 @@ Rules:
 - Use highlight/filter_groups to make the globe match your answer. Use set_time for fast-forward or "what will it look like at".
 - Answer in at most 60 words, plain sentences, times in the observer's local time (HH:MM). No markdown, no lists.
 {client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local}. Selected satellite: {selected}."""
-WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe or room here, and the drawn pass appears as a sky chart. Do not mention the globe, the room or highlighting.\n"
+WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe or room here, and the drawn pass appears as a sky chart. Do not mention the globe, the room, highlighting, selecting or any view; for a request to show satellites, say how many there are and name a few.\n"
 
 client = None
 def llm():
@@ -461,7 +461,8 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=7):
         msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
     msgs.append({"role": "user", "content": question[:600]})
     for _ in range(max_turns):
-        kw = {"tools": TOOL_SPECS, "tool_choice": "auto"} if use_tools else {}
+        specs = [s for s in TOOL_SPECS if ctx.client != "web" or s["function"]["name"] not in ("highlight", "filter_groups")]
+        kw = {"tools": specs, "tool_choice": "auto"} if use_tools else {}
         r = llm().chat.completions.create(model=MODEL, messages=msgs, max_completion_tokens=900, **kw)
         m = r.choices[0].message
         if not m.tool_calls:

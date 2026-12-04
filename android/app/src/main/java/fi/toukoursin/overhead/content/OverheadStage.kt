@@ -156,7 +156,8 @@ fun OverheadStage() {
             verified = runCatching {
                 val j = JSONObject(context.assets.open("verified.json").bufferedReader().readText())
                 VerifiedNumbers(j.getDouble("sgp4_max_position_error_km"), j.getInt("sgp4_points"), j.getInt("sgp4_satellites"),
-                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"), j.optInt("baseline_asked", j.optInt("pass_questions")))
+                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"), j.optInt("baseline_asked", j.optInt("pass_questions")),
+                    j.optDouble("pass_finder_rise_median_s").takeIf { !it.isNaN() }, j.optInt("pass_finder_matched"))
             }.getOrNull()
             AgentClient.fetchCatalogCsv()?.let { csv ->
                 val fresh = withContext(Dispatchers.Default) { runCatching { Catalog.parse(csv) }.getOrNull() }
@@ -181,6 +182,7 @@ fun OverheadStage() {
                 if (cat !== attached) { sc.attachCatalog(); attached = cat }
                 val start = System.currentTimeMillis()
                 runCatching { sc.tick(cat) }.onFailure { Log.e(TAG, "tick", it) }
+                state.clockTick = state.simMillis() / 1000
                 val interval = if (state.rate == 1f) 500L else 66L
                 delay((interval - (System.currentTimeMillis() - start)).coerceAtLeast(16L))
             } else delay(100)

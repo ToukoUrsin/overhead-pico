@@ -10,7 +10,7 @@
  "baseline_errors_days": [],
  "eval_model": "gpt-6-luna",
  "eval_catalog": "2026-12-04T07:46:02Z (bundled snapshot)",
- "note": "Pass eval: 10 questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in 0 of 10 cases in this run.",
+ "note": "Pass eval: 10 questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the same model gave a rise time in 1 of 30 tries over 3 runs.",
  "sgp4_report": {
   "reference": "python-sgp4 2.27 (Vallado C++ SGP4, WGS-72, improved mode)",
   "satellites": 283,
@@ -28,7 +28,7 @@
   "error_codes_agree": 481,
   "error_codes_disagree": 0,
   "worst_case": "20413 t=1844070.0",
-  "mean_propagate_us_jvm": 2.690804067912489
+  "mean_propagate_us_jvm": 0.9499720259799452
  },
  "baseline_runs": [
   {
@@ -39,10 +39,45 @@
   },
   {
    "run": 2,
+   "results_commit": "44405ae",
+   "answered": 0,
+   "asked": 10
+  },
+  {
+   "run": 3,
    "results_commit": "this commit",
    "answered": 0,
    "asked": 10
   }
  ],
- "baseline_asked": 20
+ "baseline_asked": 30,
+ "pass_finder_reference_passes": 2831,
+ "pass_finder_matched": 2828,
+ "pass_finder_missed_peaking_above_1_deg": 0,
+ "pass_finder_satellites": 40,
+ "pass_finder_cities": 6,
+ "pass_finder_days": 2,
+ "pass_finder_rise_median_s": 0.018,
+ "pass_finder_rise_max_s": 0.276,
+ "pass_finder_max_elevation_diff_deg": 0.014,
+ "pass_finder_report": {
+  "reference": "Skyfield find_events on the same CelesTrak elements, every pass above 0 deg",
+  "satellites": 40,
+  "cities": 6,
+  "days": 2,
+  "reference_passes": 2831,
+  "matched": 2828,
+  "missed": 3,
+  "missed_peaking_above_1_deg": 0,
+  "extra": 8,
+  "rise_median_s": 0.017984211444854736,
+  "rise_p95_s": 0.12669414281845093,
+  "rise_max_s": 0.2763211727142334,
+  "culmination_median_s": 0.05173981189727783,
+  "culmination_max_s": 0.1200556755065918,
+  "set_median_s": 0.017501413822174072,
+  "set_max_s": 0.35952329635620117,
+  "max_elevation_max_diff_deg": 0.014159696170423786,
+  "visibility_agree": 2828
+ }
 }

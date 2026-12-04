@@ -117,6 +117,7 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
             Spacer(Modifier.width(10.dp))
             Text("Overhead", color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
         }
+        @Suppress("UNUSED_VARIABLE") val tick = state.clockTick // recompose as the clock moves
         Body(state.observer.name + " · " + fmtTime(state.simJd(), state.observer.tz, "EEE d MMM HH:mm") +
             (if (state.isLive) " · live" else " · simulated ×" + state.rate.roundToInt()), Ink.soft, 15)
         if (state.answer.isEmpty() && state.steps.isEmpty())
@@ -173,6 +174,7 @@ fun TracePanel(state: AppState) {
 fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
     val cat = state.catalog
     val sat = state.selected?.let { cat?.byNorad(it) }
+    @Suppress("UNUSED_VARIABLE") val tick = state.clockTick
     Card(480.dp) {
         Eyebrow("Selected")
         if (sat == null) { Body("Tap a highlighted satellite, or ask about one.", Ink.soft); return@Card }
@@ -205,7 +207,7 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
     }
 }
 
-class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val baselineAnswered: Int, val baselineAsked: Int)
+class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val baselineAnswered: Int, val baselineAsked: Int, val passFinderMedianS: Double? = null, val passFinderMatched: Int = 0)
 
 @Composable
 fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
@@ -213,6 +215,8 @@ fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
         Eyebrow("Verified")
         nums?.let {
             Body(String.format(Locale.ROOT, "On-device SGP4 (Kotlin) matches the reference propagator to %.0f µm over %,d test points.", it.sgp4MaxErrKm * 1e9, it.sgp4Points), Ink.ink, 16)
+            if (it.passFinderMedianS != null)
+                Body(String.format(Locale.ROOT, "Pass finder on this device: rise times a median %.2f s from Skyfield over %,d passes.", it.passFinderMedianS, it.passFinderMatched), Ink.ink, 16)
             if (it.passMedianErrS != null)
                 Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. Without tools the same model gave a time in %d of %d tries.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.baselineAsked), Ink.ink, 16)
         }
