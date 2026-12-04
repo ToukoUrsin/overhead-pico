@@ -155,7 +155,7 @@ fun OverheadStage() {
             verified = runCatching {
                 val j = JSONObject(context.assets.open("verified.json").bufferedReader().readText())
                 VerifiedNumbers(j.getDouble("sgp4_max_position_error_km"), j.getInt("sgp4_points"), j.getInt("sgp4_satellites"),
-                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"))
+                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"), j.optInt("baseline_asked", j.optInt("pass_questions")))
             }.getOrNull()
             AgentClient.fetchCatalogCsv()?.let { csv ->
                 val fresh = withContext(Dispatchers.Default) { runCatching { Catalog.parse(csv) }.getOrNull() }

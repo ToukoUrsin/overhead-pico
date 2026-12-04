@@ -207,7 +207,7 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
     }
 }
 
-class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val baselineAnswered: Int)
+class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val baselineAnswered: Int, val baselineAsked: Int)
 
 @Composable
 fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
@@ -216,7 +216,7 @@ fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
         nums?.let {
             Body(String.format(Locale.ROOT, "On-device SGP4 (Kotlin) matches the reference propagator to %.0f µm over %,d test points.", it.sgp4MaxErrKm * 1e9, it.sgp4Points), Ink.ink, 14)
             if (it.passMedianErrS != null)
-                Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. The same model without tools gave a time in %d of %d.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.passQuestions), Ink.ink, 14)
+                Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. Without tools the same model gave a time in %d of %d tries.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.baselineAsked), Ink.ink, 14)
         }
         val cat = state.catalog
         if (cat != null) {

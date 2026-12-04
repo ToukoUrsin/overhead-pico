@@ -59,7 +59,7 @@ From `numbers.json` (see `eval/`):
 
 - On-device SGP4 vs the python-sgp4 reference: largest position difference 35 µm over 17,071 test points from 283 satellites.
 - Agent pass rise times vs Skyfield: median 0.28 s, largest 0.41 s, over 10 questions (ISS, Tianhe and Hubble over Helsinki, Tokyo, New York and Sydney).
-- The same model without tools gave a rise time in 1 of 10 questions.
+- Without tools the same model gave a rise time in 1 of 20 tries (1 of 10, then 0 of 10 over 2 runs; all runs are kept in numbers.json).
 
 ## AI use
 

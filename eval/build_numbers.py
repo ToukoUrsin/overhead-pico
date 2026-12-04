@@ -6,18 +6,23 @@ p = lambda *a: os.path.join(ROOT, *a)
 nums = json.load(open(p("numbers.json"))) if os.path.exists(p("numbers.json")) else {}
 if os.path.exists(p("android", "out", "sgp4-report.json")):
     s = json.load(open(p("android", "out", "sgp4-report.json")))
-    nums["sgp4_max_position_error_km"] = s["vallado"]["max_pos_err_km"] if "vallado" in s and s["vallado"]["max_pos_err_km"] > s.get("active", {}).get("max_pos_err_km", 0) else s.get("max_pos_err_km", nums.get("sgp4_max_position_error_km"))
+    nums["sgp4_max_position_error_km"] = max(s[k]["max_position_error_km"] for k in ("active", "vallado") if k in s)
+    nums["sgp4_points"], nums["sgp4_satellites"] = s["points_compared"], s["satellites"]
     nums["sgp4_report"] = s
 r = json.load(open(p("eval", "results.json")))
+# Earlier baseline (no-tools) runs are kept and pooled, so a lucky or unlucky run is not cherry-picked.
+prior = json.load(open(p("eval", "baseline_prior.json"))) if os.path.exists(p("eval", "baseline_prior.json")) else []
 nums.update({
     "agent_pass_median_error_s": round(r["tools"]["median_error_s"], 2),
     "agent_pass_max_error_s": round(r["tools"]["max_error_s"], 2),
     "pass_questions": r["tools"]["asked"],
     "agent_answered": r["tools"]["answered"],
-    "baseline_answered": r["no_tools"]["answered"],
+    "baseline_runs": prior + [{"run": len(prior) + 1, "results_commit": "this commit", "answered": r["no_tools"]["answered"], "asked": r["no_tools"]["asked"]}],
+    "baseline_answered": sum(x["answered"] for x in prior) + r["no_tools"]["answered"],
+    "baseline_asked": sum(x["asked"] for x in prior) + r["no_tools"]["asked"],
     "baseline_errors_days": [round(x["no_tools"]["error_s"] / 86400, 1) for x in r["rows"] if x["no_tools"]["error_s"] is not None],
     "eval_model": r["model"], "eval_catalog": r["catalog"],
-    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in " + str(r["no_tools"]["answered"]) + " of " + str(r["no_tools"]["asked"]) + " cases.",
+    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in " + str(r["no_tools"]["answered"]) + " of " + str(r["no_tools"]["asked"]) + " cases in this run.",
 })
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))

@@ -7,10 +7,42 @@
  "pass_questions": 10,
  "agent_answered": 10,
  "baseline_answered": 1,
- "baseline_errors_days": [
-  337.5
- ],
+ "baseline_errors_days": [],
  "eval_model": "gpt-6-luna",
  "eval_catalog": "2026-12-04T07:46:02Z (bundled snapshot)",
- "note": "Pass eval: 10 questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in 1 of 10 cases."
+ "note": "Pass eval: 10 questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the model gave a time in 0 of 10 cases in this run.",
+ "sgp4_report": {
+  "reference": "python-sgp4 2.27 (Vallado C++ SGP4, WGS-72, improved mode)",
+  "satellites": 283,
+  "points_compared": 17071,
+  "active": {
+   "points": 16250,
+   "max_position_error_km": 1.4526646996294759e-09,
+   "max_velocity_error_km_s": 9.229982657856008e-13
+  },
+  "vallado": {
+   "points": 821,
+   "max_position_error_km": 3.526467438280148e-08,
+   "max_velocity_error_km_s": 1.035392183264593e-12
+  },
+  "error_codes_agree": 481,
+  "error_codes_disagree": 0,
+  "worst_case": "20413 t=1844070.0",
+  "mean_propagate_us_jvm": 2.690804067912489
+ },
+ "baseline_runs": [
+  {
+   "run": 1,
+   "results_commit": "1de10fa",
+   "answered": 1,
+   "asked": 10
+  },
+  {
+   "run": 2,
+   "results_commit": "this commit",
+   "answered": 0,
+   "asked": 10
+  }
+ ],
+ "baseline_asked": 20
 }

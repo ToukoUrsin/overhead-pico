@@ -327,7 +327,11 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     p = ps[max(0, min(int(pass_index or 0), len(ps) - 1))]
     ctx.actions.append({"type": "show_pass", "norad": int(norad), "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
                         "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1)})
-    return {"ok": True, "drawn_in_room": True, "aos_local": ctx.local(p["aos"])}, "drew the " + ctx.local(p["aos"]) + " pass across the room"
+    drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
+             "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
+             "naked_eye_visible": p["visible"]}
+    return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
+            "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass across the room"
 
 
 TOOLS = {
@@ -357,7 +361,7 @@ active satellite on their table and can see passes drawn across their room.
 Rules:
 - Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory.
 - Resolve names with search_catalog first unless you already have the NORAD id.
-- When the user asks when or where to see something, call next_passes, then show_pass for the best (prefer naked-eye visible) pass.
+- When the user asks when or where to see something, call next_passes, then show_pass for the pass you will talk about (the next one unless a later one is naked-eye visible). Your answer must give the times of exactly the pass you drew.
 - Use highlight/filter_groups to make the globe match your answer. Use set_time for fast-forward or "what will it look like at".
 - Answer in at most 60 words, plain sentences, times in the observer's local time (HH:MM). No markdown, no lists.
 Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local}. Selected satellite: {selected}."""
