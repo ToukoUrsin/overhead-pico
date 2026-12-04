@@ -352,7 +352,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             reach = inc + math.degrees(math.acos(6378 / (6378 + max(h, 100))))
             out["note"] = ("This orbit (inclination %.1f°, about %d km up) never rises above the horizon at latitude %.1f°." % (inc, h, abs(ctx.lat))
                            if abs(ctx.lat) > reach and inc < 90 else "It does not rise above the horizon in this window.")
-    what = ("visible passes" if visible_only else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
+    what = ("visible " if visible_only else "") + ("pass" if len(res) == 1 else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
     return out, str(len(res)) + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
 
 

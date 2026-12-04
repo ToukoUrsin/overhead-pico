@@ -204,6 +204,8 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
                 Text(if (p.visible) "visible" else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 15.sp)
             }
         }
+        if (state.selectedPasses.isNotEmpty() && state.selectedPasses.take(4).none { it.visible })
+            Body("None of these is visible to the eye (daylight or Earth's shadow). Ask when you can see it.", Ink.faint, 14)
     }
 }
 
