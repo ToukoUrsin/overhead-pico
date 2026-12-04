@@ -88,19 +88,28 @@ class Catalog:
 
     def _refresh_one(self, i):
         """While the bundled snapshot is served (CelesTrak answers 403 for a repeat GROUP=active download within its
-        2-hour update cycle, and a restarted machine has lost its copy), fetch this one satellite's current elements."""
+        2-hour update cycle, and a restarted machine has lost its copy), fetch this one satellite's current elements.
+        The fetch runs in the background so the agent never waits on CelesTrak; this request uses the snapshot."""
         norad = int(self.rows[i]["NORAD_CAT_ID"])
         if time.time() - self._fresh.get(norad, 0) < TTL_S or os.environ.get("OVERHEAD_OFFLINE"): return
         self._fresh[norad] = time.time()
+        threading.Thread(target=self._fetch_one, args=(i, norad), daemon=True).start()
+
+    def _fetch_one(self, i, norad):
         try:
-            r = httpx.get(CELESTRAK_ONE % norad, headers=UA, timeout=10)
+            r = httpx.get(CELESTRAK_ONE % norad, headers=UA, timeout=30)
             r.raise_for_status()
             row = r.json()[0]
             s = Satrec(); omm.initialize(s, row)
             self.rows[i], self.recs[i] = row, s
             self._sky.pop(i, None)
         except Exception as e:
+            self._fresh.pop(norad, None)
             print("celestrak single fetch failed:", norad, e, flush=True)
+
+    def warm(self, norads):
+        for n in norads:
+            if n in self.by_norad: self._refresh_one(self.by_norad[n])
 
     def csv(self) -> str:
         out = ["# CelesTrak GP data, GROUP=active, fetched " + self.fetched + " from " + self.source]
@@ -137,6 +146,7 @@ def catalog() -> Catalog:
                 snap = json.load(open(os.path.join(HERE, "data", "active.json")))
                 fetched = open(os.path.join(HERE, "data", "active.fetched")).read().strip()
                 _cat = Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK, snapshot=True)
+                _cat.warm([25544, 48274, 20580])  # ISS, Tianhe, Hubble: the satellites people ask about first
             _cat_at = time.time() - TTL_S + 600  # try the full catalogue again in 10 minutes
             _csv_cache = None
             return _cat
