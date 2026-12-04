@@ -127,31 +127,45 @@ _cat_lock = threading.Lock()
 _csv_cache: tuple[float, str] | None = None
 
 
-def catalog() -> Catalog:
-    global _cat, _cat_at, _csv_cache
-    with _cat_lock:
-        if _cat is not None and time.time() - _cat_at < TTL_S:
-            return _cat
-        try:
-            if os.environ.get("OVERHEAD_OFFLINE"): raise RuntimeError("offline mode")
-            r = httpx.get(CELESTRAK, headers=UA, timeout=40)
-            r.raise_for_status()
-            rows = r.json()
-            if len(rows) < 1000: raise ValueError("short catalogue")
-            fetched = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-            _cat = Catalog(rows, fetched, CELESTRAK)
-        except Exception as e:  # keep serving the last good copy, or the bundled snapshot
-            print("celestrak fetch failed:", e, flush=True)
-            if _cat is None:
-                snap = json.load(open(os.path.join(HERE, "data", "active.json")))
-                fetched = open(os.path.join(HERE, "data", "active.fetched")).read().strip()
-                _cat = Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK, snapshot=True)
-                _cat.warm([25544, 48274, 20580])  # ISS, Tianhe, Hubble: the satellites people ask about first
+_refreshing = False
+
+
+def _snapshot() -> Catalog:
+    snap = json.load(open(os.path.join(HERE, "data", "active.json")))
+    fetched = open(os.path.join(HERE, "data", "active.fetched")).read().strip()
+    return Catalog(snap, fetched + " (bundled snapshot)", CELESTRAK, snapshot=True)
+
+
+def _refresh_full():
+    """Fetch the full catalogue in the background; requests keep using the current copy meanwhile."""
+    global _cat, _cat_at, _csv_cache, _refreshing
+    try:
+        if os.environ.get("OVERHEAD_OFFLINE"): raise RuntimeError("offline mode")
+        r = httpx.get(CELESTRAK, headers=UA, timeout=40)
+        r.raise_for_status()
+        rows = r.json()
+        if len(rows) < 1000: raise ValueError("short catalogue")
+        new = Catalog(rows, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), CELESTRAK)
+        with _cat_lock:
+            _cat, _cat_at, _csv_cache = new, time.time(), None
+    except Exception as e:  # keep serving the last good copy, or the bundled snapshot
+        print("celestrak fetch failed:", e, flush=True)
+        with _cat_lock:
             _cat_at = time.time() - TTL_S + 600  # try the full catalogue again in 10 minutes
-            _csv_cache = None
-            return _cat
-        _cat_at = time.time()
-        _csv_cache = None
+    finally:
+        _refreshing = False
+
+
+def catalog() -> Catalog:
+    """Never waits on the network: a cold machine serves the bundled snapshot at once."""
+    global _cat, _cat_at, _csv_cache, _refreshing
+    with _cat_lock:
+        if _cat is None:
+            _cat, _cat_at, _csv_cache = _snapshot(), 0.0, None
+            _cat.warm([25544, 48274, 20580])  # ISS, Tianhe, Hubble: the satellites people ask about first
+        if time.time() - _cat_at >= TTL_S and not _refreshing:
+            _refreshing = True
+            threading.Thread(target=_refresh_full, daemon=True).start()
         return _cat
 
 
