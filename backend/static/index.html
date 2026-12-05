@@ -183,7 +183,7 @@ fetch('/api/numbers').then(r => r.json()).then(n => {
   if (n.sgp4_max_position_error_km != null) add(Math.round(n.sgp4_max_position_error_km * 1e9) + ' µm', 'largest position difference between the app\'s Kotlin SGP4 and the python-sgp4 reference, over ' + n.sgp4_points.toLocaleString('en') + ' test points');
   if (n.pass_finder_rise_median_s != null) add(n.pass_finder_rise_median_s.toFixed(2) + ' s', 'median rise-time difference between the app\'s own pass finder and Skyfield, over ' + n.pass_finder_matched.toLocaleString('en') + ' passes (' + n.pass_finder_satellites + ' satellites, ' + n.pass_finder_cities + ' cities, ' + n.pass_finder_days + ' days); largest ' + n.pass_finder_rise_max_s.toFixed(2) + ' s');
   if (n.agent_pass_median_error_s != null) add(n.agent_pass_median_error_s.toFixed(2) + ' s', 'median difference between the agent\'s pass rise times and Skyfield, ' + n.agent_answered + ' of ' + n.pass_questions + ' questions answered');
-  if (n.guess_median_error_min != null) add(n.guess_median_error_min >= 120 ? Math.round(n.guess_median_error_min / 60) + ' h' : n.guess_median_error_min + ' min', 'median error of the same model without tools, told to give its best estimate of the same ' + n.guess_asked + ' rise times (' + n.guess_within_5_min + ' within 5 minutes)');
+  if (n.guess_median_error_min != null) add(n.guess_median_error_min >= 120 ? Math.round(n.guess_median_error_min / 60) + ' h' : n.guess_median_error_min + ' min', 'median error of the same model without tools, told to give its best estimate: it gave ' + (n.guess_answered ?? n.guess_asked) + ' of the ' + n.guess_asked + ' rise times, ' + n.guess_within_5_min + ' within 5 minutes');
   if (n.note) $id('numsnote').textContent = n.note;
 }).catch(() => {});
 </script>
