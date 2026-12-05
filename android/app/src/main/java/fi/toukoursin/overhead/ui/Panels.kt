@@ -97,7 +97,8 @@ fun fmtIn(jdTarget: Double, jdNow: Double): String {
     return when {
         min < 0 -> "now"
         min < 60 -> "in " + min + " min"
-        else -> "in " + (min / 60) + " h " + (min % 60) + " min"
+        min < 48 * 60 -> "in " + (min / 60) + " h " + (min % 60) + " min"
+        else -> "in " + (min / 1440) + " d " + ((min % 1440) / 60) + " h"
     }
 }
 
@@ -131,7 +132,6 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(if (state.asking) "Thinking…" else "Ask", active = true) { if (!state.asking && state.question.isNotBlank()) onAsk(state.question) }
-            if (state.agentModel.isNotEmpty()) Text("agent: " + state.agentModel, color = Ink.faint, fontSize = 12.sp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (q in QUICK) {
@@ -146,27 +146,56 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
             state.agentError?.let { Body("Agent unavailable: " + it.take(160), Ink.accent, 16) }
             if (state.answer.isNotEmpty()) Body(state.answer, Ink.ink, 19)
             state.skyPass?.takeIf { state.passFromAnswer }?.let { p ->
-                Body("The pass is drawn on the sky around you: it peaks in the " + Astro.compass(p.tcaAzDeg) + ", " + p.maxElDeg.roundToInt() + "° up. Turn to find it.", Ink.accent, 16)
+                Body("Drawn on the sky around you: it peaks in the " + Astro.compass(p.tcaAzDeg) + ", " + p.maxElDeg.roundToInt() + "° up. " + guideSentence(state.guide), Ink.accent, 16)
             }
         }
     }
 }
 
+private val TOOL_WORDS = mapOf(
+    "search_catalog" to "Looked it up", "get_state" to "Found where it is", "next_passes" to "Predicted passes",
+    "whats_overhead" to "Checked the sky", "highlight" to "Marked on the globe", "filter_groups" to "Filtered the globe",
+    "set_time" to "Moved the clock", "set_observer" to "Moved you", "show_pass" to "Drew the pass",
+)
+
 @Composable
 fun TracePanel(state: AppState) {
     Card(540.dp) {
-        Eyebrow("What the agent did")
-        if (state.steps.isEmpty()) Body("Tool calls appear here: catalogue search, SGP4 states, pass prediction. Each one moves the globe.", Ink.soft, 16)
-        for (s in state.steps.takeLast(7)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(s.tool, color = Ink.accent, fontSize = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(150.dp))
+        Eyebrow("How the agent found it")
+        if (state.steps.isEmpty()) Body("Each step the agent takes shows here: looking up a satellite, predicting its passes, drawing the pass around you.", Ink.soft, 17)
+        for ((k, s) in state.steps.takeLast(6).withIndex()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Text((k + 1).toString(), color = Ink.accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(20.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(s.args.take(70), color = Ink.soft, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
-                    Text(s.summary.take(110), color = Ink.ink, fontSize = 16.sp)
+                    Text(TOOL_WORDS[s.tool] ?: s.tool, color = Ink.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text(s.summary.take(90), color = Ink.soft, fontSize = 16.sp)
                 }
-                Text(s.ms.toString() + " ms", color = Ink.faint, fontSize = 14.sp)
             }
         }
+    }
+}
+
+fun guideSentence(g: String?) = when (g) {
+    "left" -> "Turn to your left to find it."
+    "right" -> "Turn to your right to find it."
+    "behind" -> "It is behind you: turn around."
+    "ahead" -> "Look up, past the globe."
+    else -> "Turn to find it."
+}
+
+/** Big arrow above the globe that points the user at the drawn pass. */
+@Composable
+fun GuideTag(state: AppState) {
+    val g = state.guide ?: return
+    if (state.skyPass == null) return
+    val arrow = when (g) { "left" -> "←"; "right" -> "→"; "behind" -> "↻"; else -> "↑" }
+    val words = when (g) { "left" -> "Turn left"; "right" -> "Turn right"; "behind" -> "Turn around"; else -> "Look up ahead" }
+    Row(
+        modifier = Modifier.background(Ink.accent, RoundedCornerShape(999.dp)).padding(horizontal = 26.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(arrow, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.SemiBold)
+        Text(words, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -209,32 +238,35 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
     }
 }
 
-class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val baselineAnswered: Int, val baselineAsked: Int, val passFinderMedianS: Double? = null, val passFinderMatched: Int = 0)
+class VerifiedNumbers(val sgp4MaxErrKm: Double, val sgp4Points: Int, val sgp4Sats: Int, val passMedianErrS: Double?, val passQuestions: Int, val guessMedianMin: Int?, val guessAnswered: Int, val passFinderMedianS: Double? = null, val passFinderMatched: Int = 0)
 
 @Composable
 fun VerifiedPanel(state: AppState, nums: VerifiedNumbers?) {
     Card(480.dp) {
-        Eyebrow("Verified")
-        nums?.let {
-            Body(String.format(Locale.ROOT, "On-device SGP4 (Kotlin) matches the reference propagator to %.0f µm over %,d test points.", it.sgp4MaxErrKm * 1e9, it.sgp4Points), Ink.ink, 16)
-            if (it.passFinderMedianS != null)
-                Body(String.format(Locale.ROOT, "Pass finder on this device: rise times a median %.2f s from Skyfield over %,d passes.", it.passFinderMedianS, it.passFinderMatched), Ink.ink, 16)
-            if (it.passMedianErrS != null)
-                Body(String.format(Locale.ROOT, "Agent pass times: median %.2f s from Skyfield over %d test questions. Without tools the same model gave a time in %d of %d tries.", it.passMedianErrS, it.passQuestions, it.baselineAnswered, it.baselineAsked), Ink.ink, 16)
-        }
+        Eyebrow("Checked on this headset")
+        val cc = state.crossCheck
+        if (cc != null) Body(cc, Ink.ok, 18)
+        else Body("When the agent draws a pass, the headset works it out again with its own orbit code and shows the difference here.", Ink.soft, 17)
         val cat = state.catalog
-        if (cat != null) {
-            Body(String.format(Locale.ROOT, "%,d objects from CelesTrak GP · median element age %.0f h", cat.sats.size, cat.medianAgeHours(state.simJd())), Ink.soft, 15)
-            Body(String.format(Locale.ROOT, "%,d satellites propagated in %.0f ms on this device", state.drawnCount, state.propagateMs), Ink.soft, 15)
-        } else Body(state.catalogStatus, Ink.soft, 15)
-        state.crossCheck?.let { Body(it, Ink.ok, 15) }
-        Body("Globe to scale up to low orbit; higher orbits are drawn closer in.", Ink.faint, 14)
-        Body(state.placement, Ink.faint, 14)
+        if (cat != null) Body(String.format(Locale.ROOT, "%,d satellites from CelesTrak, orbits updated about %.0f h ago", cat.sats.size, cat.medianAgeHours(state.simJd())), Ink.soft, 15)
+        else Body(state.catalogStatus, Ink.soft, 15)
+        if (state.showTests && nums != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
+            Body(String.format(Locale.ROOT, "Orbit code: within %.0f µm of the reference over %,d test points.", nums.sgp4MaxErrKm * 1e9, nums.sgp4Points), Ink.ink, 15)
+            if (nums.passFinderMedianS != null)
+                Body(String.format(Locale.ROOT, "Pass finder: rise times a median %.2f s from Skyfield over %,d passes.", nums.passFinderMedianS, nums.passFinderMatched), Ink.ink, 15)
+            if (nums.passMedianErrS != null)
+                Body(String.format(Locale.ROOT, "Agent: rise times within %.2f s (median) on %d test questions.", nums.passMedianErrS, nums.passQuestions) +
+                    (nums.guessMedianMin?.let { g -> " The same model guessing without tools: off by a median " + (if (g >= 120) String.format(Locale.ROOT, "%.0f h", g / 60.0) else "$g min") + "." } ?: ""), Ink.ink, 15)
+            Body(String.format(Locale.ROOT, "%,d satellites moved in %.0f ms on this device. Globe to scale up to low orbit; higher orbits drawn closer in.", state.drawnCount, state.propagateMs), Ink.faint, 14)
+        }
+        Pill(if (state.showTests) "Hide test results" else "Test results") { state.showTests = !state.showTests }
     }
 }
 
 @Composable
 fun TimePanel(state: AppState) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Row(
         modifier = Modifier.background(Ink.paper, RoundedCornerShape(999.dp)).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -246,6 +278,9 @@ fun TimePanel(state: AppState) {
         Pill("×600", active = state.rate == 600f) { state.changeRate(if (state.rate == 600f) 1f else 600f) }
         Pill("On my table", active = state.wantTable) { state.wantTable = true }
     }
+    if (state.wantTable) Text(state.placement, color = Color.White, fontSize = 14.sp,
+        modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(999.dp)).padding(horizontal = 12.dp, vertical = 4.dp))
+  }
 }
 
 @Composable

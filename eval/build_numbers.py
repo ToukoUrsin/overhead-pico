@@ -28,8 +28,13 @@ nums.update({
     "baseline_answered": sum(x["answered"] for x in prior) + r["no_tools"]["answered"],
     "baseline_asked": sum(x["asked"] for x in prior) + r["no_tools"]["asked"],
     "baseline_errors_days": [round(x["no_tools"]["error_s"] / 86400, 1) for x in r["rows"] if x["no_tools"]["error_s"] is not None],
+    "agent_within_60_s": r["tools"]["within_60_s"],
+    "guess_answered": r["guess"]["answered"], "guess_asked": r["guess"]["asked"],
+    "guess_median_error_min": round(r["guess"]["median_error_s"] / 60) if r["guess"]["median_error_s"] is not None else None,
+    "guess_within_5_min": r["guess"]["within_5_min"],
+    "guess_errors_min": sorted(round(x["guess"]["error_s"] / 60) for x in r["rows"] if x["guess"]["error_s"] is not None),
     "eval_model": r["model"], "eval_catalog": r["catalog"],
-    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Without tools the same model gave a rise time in " + str(sum(x["answered"] for x in prior) + r["no_tools"]["answered"]) + " of " + str(sum(x["asked"] for x in prior) + r["no_tools"]["asked"]) + " tries over " + str(len(prior) + 1) + " runs.",
+    "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Told to give its best estimate without tools, the same model's rise times were off by a median " + str(round(r["guess"]["median_error_s"] / 60)) + " min (" + str(r["guess"]["within_5_min"]) + " of " + str(r["guess"]["answered"]) + " within 5 min). Asked plainly without tools it gave a time in " + str(sum(x["answered"] for x in prior) + r["no_tools"]["answered"]) + " of " + str(sum(x["asked"] for x in prior) + r["no_tools"]["asked"]) + " tries over " + str(len(prior) + 1) + " runs.",
 })
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))

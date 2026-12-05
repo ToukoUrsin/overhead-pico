@@ -17,7 +17,7 @@ sealed class AgentAction {
     class Groups(val groups: List<String>) : AgentAction()
     class SetTime(val iso: String?, val rate: Float) : AgentAction()
     class SetObserver(val name: String, val lat: Double, val lon: Double, val tz: String) : AgentAction()
-    class ShowPass(val norad: Int, val aos: String, val tca: String, val los: String, val maxEl: Double) : AgentAction()
+    class ShowPass(val norad: Int, val aos: String, val tca: String, val los: String, val maxEl: Double, val el: org.json.JSONObject? = null) : AgentAction()
 }
 
 class AgentReply(val answer: String, val model: String, val steps: List<ToolStep>, val actions: List<AgentAction>)
@@ -68,7 +68,7 @@ object AgentClient {
                     }
                     "set_time" -> actions.add(AgentAction.SetTime(x.optString("iso").ifEmpty { null }, x.optDouble("rate", 1.0).toFloat()))
                     "set_observer" -> actions.add(AgentAction.SetObserver(x.getString("name"), x.getDouble("lat"), x.getDouble("lon"), x.optString("tz", "UTC")))
-                    "show_pass" -> actions.add(AgentAction.ShowPass(x.getInt("norad"), x.getString("aos"), x.getString("tca"), x.getString("los"), x.optDouble("max_el")))
+                    "show_pass" -> actions.add(AgentAction.ShowPass(x.getInt("norad"), x.getString("aos"), x.getString("tca"), x.getString("los"), x.optDouble("max_el"), x.optJSONObject("elements")))
                 }
             }
         }

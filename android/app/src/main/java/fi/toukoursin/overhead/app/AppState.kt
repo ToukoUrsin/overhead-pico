@@ -60,6 +60,10 @@ class AppState {
     var agentModel by mutableStateOf("")
     var agentError by mutableStateOf<String?>(null)
     var crossCheck by mutableStateOf<String?>(null)
+    /** Where the drawn pass is relative to the way the user faced the globe: "left", "right", "ahead", "behind". */
+    var guide by mutableStateOf<String?>(null)
+    /** The "Checked" panel shows the full test results only when asked. */
+    var showTests by mutableStateOf(false)
 
     var propagateMs by mutableDoubleStateOf(0.0)
     var drawnCount by mutableIntStateOf(0)

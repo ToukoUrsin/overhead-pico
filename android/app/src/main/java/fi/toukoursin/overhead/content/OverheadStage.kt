@@ -42,6 +42,7 @@ import fi.toukoursin.overhead.scene.scaleTo
 import fi.toukoursin.overhead.scene.turn
 import fi.toukoursin.overhead.scene.yawQuat
 import fi.toukoursin.overhead.ui.AskPanel
+import fi.toukoursin.overhead.ui.GuideTag
 import fi.toukoursin.overhead.ui.PassPanel
 import fi.toukoursin.overhead.ui.PassTag
 import fi.toukoursin.overhead.ui.SatPanel
@@ -87,11 +88,20 @@ fun OverheadStage() {
     var verified by remember { mutableStateOf<VerifiedNumbers?>(null) }
     var replayJob by remember { mutableStateOf<Job?>(null) }
 
+    fun updateGuide() {
+        val sc = scene; val p = state.skyPass
+        state.guide = if (sc == null || p == null) null else {
+            val d = sc.relativeToFacing(p.tcaAzDeg)
+            when { abs(d) < 35 -> "ahead"; abs(d) > 135 -> "behind"; d > 0 -> "left"; else -> "right" }
+        }
+    }
+
     fun showPass(p: fi.toukoursin.overhead.orbit.Pass) {
         val sc = scene ?: return
         val cat = state.catalog ?: return
         state.skyPass = p
         sc.showSkyPass(cat, p)
+        updateGuide()
         replayJob?.cancel()
         replayJob = scope.launch { state.replaying = true; try { sc.replay(cat, p) } finally { state.replaying = false } }
     }
@@ -111,6 +121,17 @@ fun OverheadStage() {
             is AgentAction.ShowPass -> {
                 if (cat == null) return
                 val sat = cat.byNorad(a.norad) ?: return
+                // Use the same mean elements the agent used (the server may hold newer ones than this headset).
+                a.el?.let { e ->
+                    runCatching {
+                        val el = fi.toukoursin.overhead.orbit.GpElements(
+                            noradId = a.norad, name = sat.name, epochJd = e.getDouble("epoch_jd"), meanMotion = e.getDouble("mean_motion"),
+                            eccentricity = e.getDouble("eccentricity"), inclinationDeg = e.getDouble("inclination"), raanDeg = e.getDouble("raan"),
+                            argPerigeeDeg = e.getDouble("arg_perigee"), meanAnomalyDeg = e.getDouble("mean_anomaly"), bstar = e.getDouble("bstar"))
+                        val rec = fi.toukoursin.overhead.orbit.Satrec.from(el)
+                        if (rec.error == 0) cat.recs[sat.index] = rec
+                    }.onFailure { Log.w(TAG, "elements", it) }
+                }
                 val aosAgent = runCatching { Astro.jdFromMillis(Instant.parse(a.aos).toEpochMilli()) }.getOrNull() ?: return
                 // Recompute the same pass on the headset and compare with the agent's (Skyfield) answer.
                 val mine = Passes.find(cat.recs[sat.index], state.observer, aosAgent - 15.0 / 1440, 0.1, 0.0, 1).firstOrNull()
@@ -156,7 +177,7 @@ fun OverheadStage() {
             verified = runCatching {
                 val j = JSONObject(context.assets.open("verified.json").bufferedReader().readText())
                 VerifiedNumbers(j.getDouble("sgp4_max_position_error_km"), j.getInt("sgp4_points"), j.getInt("sgp4_satellites"),
-                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optInt("baseline_answered"), j.optInt("baseline_asked", j.optInt("pass_questions")),
+                    j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optDouble("guess_median_error_min").takeIf { !it.isNaN() }?.let { Math.round(it).toInt() }, j.optInt("guess_answered"),
                     j.optDouble("pass_finder_rise_median_s").takeIf { !it.isNaN() }, j.optInt("pass_finder_matched"))
             }.getOrNull()
             AgentClient.fetchCatalogCsv()?.let { csv ->
@@ -218,6 +239,7 @@ fun OverheadStage() {
                 if (seated) return@subscribeAnchorUpdate
                 if (upd.event != AnchorUpdate.Event.ADDED && upd.event != AnchorUpdate.Event.UPDATED) return@subscribeAnchorUpdate
                 val a = upd.anchor
+                if (upd.event == AnchorUpdate.Event.ADDED) Log.i(TAG, "plane " + a.semantics)
                 if (a.semantics.toString() != "TABLE") return@subscribeAnchorUpdate
                 val p = sc.root.convertPositionFrom(a.transform.position, null)
                 val d = hypot((p.x - sc.headPos.x).toDouble(), (p.z - sc.headPos.z).toDouble())
@@ -229,6 +251,8 @@ fun OverheadStage() {
                 seated = true
             }
             PlaneTrackingManager.start()
+            delay(20_000)
+            if (!seated) state.placement = "No table found yet: the globe stays in front of you"
         }.onFailure {
             Log.w(TAG, "plane tracking", it)
             state.placement = "Plane detection unavailable: globe placed in front of you"
@@ -255,7 +279,8 @@ fun OverheadStage() {
                 AttachmentPanel("verified") { PicoTheme { VerifiedPanel(state, verified) } }
                 AttachmentPanel("time") { PicoTheme { TimePanel(state) } }
                 AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) },
-                    onSetNorth = { val sc = scene; val cat = state.catalog; if (sc != null && cat != null && sc.setNorthHere()) { state.northSet = true; sc.showSkyPass(cat, state.skyPass) } }) } }
+                    onSetNorth = { val sc = scene; val cat = state.catalog; if (sc != null && cat != null && sc.setNorthHere()) { state.northSet = true; sc.showSkyPass(cat, state.skyPass); updateGuide() } }) } }
+                AttachmentPanel("guide") { PicoTheme { GuideTag(state) } }
                 for (c in listOf("N", "E", "S", "W")) AttachmentPanel("sky-" + c) { PicoTheme { SkyLabel(c) } }
                 for (k in listOf("aos", "tca", "los")) AttachmentPanel("sky-" + k) { PicoTheme { PassTag(state, k) } }
             },
@@ -263,6 +288,7 @@ fun OverheadStage() {
                 val sc = scene
                 if (sc != null) {
                     val on = state.skyPass != null
+                    attachments.entity("guide")?.let { it.enabled = on && state.guide != null }
                     for (id in listOf("pass", "sky-N", "sky-E", "sky-S", "sky-W", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on }
                 }
             },
@@ -283,6 +309,7 @@ fun OverheadStage() {
             put("sat", sc.deck, 0.50f, 0.10f, 0.10f, -26f)
             put("verified", sc.deck, 0.50f, -0.32f, 0.10f, -26f)
             put("time", sc.deck, 0f, -0.33f, 0.14f, 0f)
+            put("guide", sc.deck, 0f, 0.27f, 0.06f, 0f)
             put("pass", sc.skyUi, 0f, 0.45f, -SKY_RADIUS_M + 0.3f, 0f, 1.7f)
             val r = SKY_RADIUS_M - 0.05f
             put("sky-N", sc.skyUi, 0f, -0.15f, -r, 0f, 2.2f)

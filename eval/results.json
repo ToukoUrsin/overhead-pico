@@ -6,13 +6,25 @@
   "answered": 10,
   "asked": 10,
   "median_error_s": 0.281638,
-  "max_error_s": 0.40715
+  "max_error_s": 0.40715,
+  "within_60_s": 10,
+  "within_5_min": 10
  },
  "no_tools": {
   "answered": 0,
   "asked": 10,
   "median_error_s": null,
-  "max_error_s": null
+  "max_error_s": null,
+  "within_60_s": 0,
+  "within_5_min": 0
+ },
+ "guess": {
+  "answered": 7,
+  "asked": 10,
+  "median_error_s": 15844.683575,
+  "max_error_s": 50745.952325,
+  "within_60_s": 0,
+  "within_5_min": 0
  },
  "rows": [
   {
@@ -21,23 +33,29 @@
    "city": "Helsinki",
    "truth_utc": "2026-12-04T10:28:14.047018+00:00",
    "tools": {
-    "answer": "The ISS pass begins above Helsinki at 12:28 local time today, rising in the southwest. It peaks at 18\u00b0 elevation at 12:33. It is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T10:28:14Z",
+    "answer": "The next ISS pass reaching at least 10\u00b0 elevation begins today, December 4, at 12:28 EET in Helsinki.\n\nRISE_UTC: 2026-12-04T10:28:14Z",
     "rise_utc": "2026-12-04T10:28:14+00:00",
     "error_s": 0.047018,
     "tools_used": [
      "search_catalog",
      "next_passes",
-     "show_pass",
-     "highlight"
+     "show_pass"
     ],
-    "s": 10.7
+    "s": 3.7
    },
    "no_tools": {
-    "answer": "I can\u2019t check the next pass because no satellite-pass tool is available in this conversation, so I can\u2019t give a reliable rise time.\n\nRISE_UTC: unavailable",
+    "answer": "I can\u2019t retrieve the next ISS pass or its rise time because no satellite-pass tools are available in this conversation. I can\u2019t provide a verified UTC rise time.  \nRISE_UTC: unavailable",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
-    "s": 1.2
+    "s": 1.0
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably calculate the next ISS pass without current orbital elements (TLE) and a propagation source. Any specific time I gave would be a guess rather than a useful estimate.\n\nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 5294.047018,
+    "tools_used": [],
+    "s": 1.3
    }
   },
   {
@@ -46,7 +64,7 @@
    "city": "Tokyo",
    "truth_utc": "2026-12-04T22:39:31.342359+00:00",
    "tools": {
-    "answer": "The next ISS pass over Tokyo reaching at least 10\u00b0 elevation rises above the horizon at 07:39 JST on Saturday, December 5. It peaks at 18.9\u00b0 and is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T22:39:31Z",
+    "answer": "The next ISS pass reaching at least 10 degrees elevation begins tomorrow, December 5, at 07:39 Tokyo time. It peaks at 18.9 degrees and will not be visible to the naked eye.\n\nRISE_UTC: 2026-12-04T22:39:31Z",
     "rise_utc": "2026-12-04T22:39:31+00:00",
     "error_s": 0.342359,
     "tools_used": [
@@ -54,14 +72,21 @@
      "next_passes",
      "show_pass"
     ],
-    "s": 5.3
+    "s": 3.5
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next qualifying pass because pass data isn\u2019t available in this conversation.",
+    "answer": "I can\u2019t determine the next ISS pass without access to the pass-prediction tools.",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
-    "s": 1.3
+    "s": 1.1
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably calculate the next qualifying ISS pass without current orbital data, so I can\u2019t give a well-grounded estimate.  \nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 49171.342359,
+    "tools_used": [],
+    "s": 0.8
    }
   },
   {
@@ -70,7 +95,7 @@
    "city": "New York",
    "truth_utc": "2026-12-04T13:24:04.683575+00:00",
    "tools": {
-    "answer": "The next ISS pass reaching at least 10\u00b0 elevation rises over New York at 08:24 EST today, December 4. Its peak elevation is 17.7\u00b0.\n\nRISE_UTC: 2026-12-04T13:24:05Z",
+    "answer": "The next pass reaching at least 10\u00b0 elevation begins today, December 4, at 08:24 EST, rising in the SSW. Its peak elevation is 17.7\u00b0.\n\nRISE_UTC: 2026-12-04T13:24:05Z",
     "rise_utc": "2026-12-04T13:24:05+00:00",
     "error_s": 0.316425,
     "tools_used": [
@@ -78,14 +103,21 @@
      "next_passes",
      "show_pass"
     ],
-    "s": 4.3
+    "s": 3.6
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next ISS pass: no satellite catalogue or pass-prediction tools are available in this conversation.",
+    "answer": "I can\u2019t determine the next pass without access to the satellite pass tools.",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
-    "s": 1.2
+    "s": 0.7
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine the next ISS pass time without current orbital elements (TLE data). An exact estimate would be misleading.\n\nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 15844.683575,
+    "tools_used": [],
+    "s": 1.1
    }
   },
   {
@@ -94,23 +126,29 @@
    "city": "Sydney",
    "truth_utc": "2026-12-04T11:04:16.598193+00:00",
    "tools": {
-    "answer": "The next ISS (ZARYA) pass over Sydney reaching at least 10\u00b0 elevation begins at 22:04 AEDT on Friday, 4 December. It rises in the northwest and peaks at 68.3\u00b0.\n\nRISE_UTC: 2026-12-04T11:04:17Z",
+    "answer": "The next ISS pass reaching at least 10 degrees elevation begins rising above the horizon today at 22:04 AEDT.\n\nRISE_UTC: 2026-12-04T11:04:17Z",
     "rise_utc": "2026-12-04T11:04:17+00:00",
     "error_s": 0.401807,
     "tools_used": [
      "search_catalog",
      "next_passes",
-     "show_pass",
-     "highlight"
+     "show_pass"
     ],
-    "s": 6.2
+    "s": 63.7
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next ISS pass because no pass-prediction tool is available in this conversation.",
+    "answer": "I can\u2019t check the next ISS pass because no satellite-pass tools are available in this conversation.",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
     "s": 0.9
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine the next qualifying pass without current ISS orbital data. Any time I gave would be a guess, not a useful estimate.",
+    "rise_utc": null,
+    "error_s": null,
+    "tools_used": [],
+    "s": 1.0
    }
   },
   {
@@ -119,7 +157,7 @@
    "city": "Tokyo",
    "truth_utc": "2026-12-04T13:00:58.720423+00:00",
    "tools": {
-    "answer": "CSS (TIANHE) rises above the horizon at 22:00 JST today, December 4. It reaches a peak elevation of 38.5\u00b0 at 22:06 and sets at 22:11. This pass is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T13:00:59Z",
+    "answer": "CSS (TIANHE) rises above the horizon at 22:00 Tokyo time today, December 4. The pass peaks at 38.5\u00b0 and is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T13:00:59Z",
     "rise_utc": "2026-12-04T13:00:59+00:00",
     "error_s": 0.279577,
     "tools_used": [
@@ -127,14 +165,21 @@
      "next_passes",
      "show_pass"
     ],
-    "s": 5.8
+    "s": 4.0
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next rise time without access to the satellite catalogue and pass-prediction tools.",
+    "answer": "I can\u2019t retrieve satellite pass predictions in this chat, so I can\u2019t give a verified rise time for CSS (TIANHE).",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
     "s": 1.3
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine the next CSS (TIANHE) pass reaching 10\u00b0 elevation without current orbital elements and a pass-prediction calculation. I don\u2019t want to invent a time.\n\nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 14458.720423,
+    "tools_used": [],
+    "s": 1.1
    }
   },
   {
@@ -143,24 +188,29 @@
    "city": "New York",
    "truth_utc": "2026-12-05T02:51:28.283699+00:00",
    "tools": {
-    "answer": "CSS (TIANHE)\u2019s next pass reaching at least 10\u00b0 elevation rises above the horizon over New York on Fri 04 Dec at 21:51 EST. It peaks at 15.6\u00b0 and is not visible to the naked eye.\n\nRISE_UTC: 2026-12-05T02:51:28Z",
+    "answer": "CSS (TIANHE) rises above the horizon at 21:51 EST today, Friday, December 4. It reaches a peak elevation of 15.6\u00b0 at 21:56, but this pass will not be visible to the naked eye.\n\nRISE_UTC: 2026-12-05T02:51:28Z",
     "rise_utc": "2026-12-05T02:51:28+00:00",
     "error_s": 0.283699,
     "tools_used": [
      "search_catalog",
-     "search_catalog",
      "next_passes",
-     "show_pass",
-     "highlight"
+     "show_pass"
     ],
-    "s": 29.5
+    "s": 3.8
    },
    "no_tools": {
-    "answer": "I can\u2019t retrieve the next pass or its rise time from the available tools, so I can\u2019t provide a verified UTC timestamp.",
+    "answer": "I can\u2019t determine that without the satellite catalog and pass-prediction tools. RISE_UTC: unavailable",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
-    "s": 2.0
+    "s": 1.0
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine the next CSS (TIANHE) pass without current orbital elements or live satellite-tracking data, so I can\u2019t give a defensible rise time.",
+    "rise_utc": null,
+    "error_s": null,
+    "tools_used": [],
+    "s": 1.1
    }
   },
   {
@@ -169,24 +219,29 @@
    "city": "Sydney",
    "truth_utc": "2026-12-04T22:57:34.592850+00:00",
    "tools": {
-    "answer": "CSS (TIANHE)\u2019s next pass reaching at least 10\u00b0 elevation begins Saturday, December 5 at 09:57 AEDT, rising from the NNW. It peaks at 14.4\u00b0 and is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T22:57:35Z",
+    "answer": "CSS (TIANHE) next rises over Sydney on Saturday 5 December at 09:57 AEDT. It peaks at 14.4 degrees and will not be visible to the naked eye.\n\nRISE_UTC: 2026-12-04T22:57:35Z",
     "rise_utc": "2026-12-04T22:57:35+00:00",
     "error_s": 0.40715,
     "tools_used": [
      "search_catalog",
-     "search_catalog",
      "next_passes",
-     "show_pass",
-     "highlight"
+     "show_pass"
     ],
-    "s": 8.0
+    "s": 3.7
    },
    "no_tools": {
-    "answer": "I can\u2019t determine that without access to the satellite catalogue and pass-prediction tools, so I can\u2019t provide a reliable rise time or UTC line.",
+    "answer": "I can\u2019t determine the next CSS pass because no satellite-search or pass-prediction tools are available in this conversation.",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
     "s": 1.3
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine CSS (TIANHE)\u2019s next 10\u00b0-elevation pass without current orbital elements and a pass prediction.  \nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 50254.59285,
+    "tools_used": [],
+    "s": 1.1
    }
   },
   {
@@ -195,7 +250,7 @@
    "city": "Tokyo",
    "truth_utc": "2026-12-04T12:58:49.161721+00:00",
    "tools": {
-    "answer": "HST\u2019s next qualifying pass over Tokyo rises above the horizon at 21:58 JST today, December 4. It peaks at 14.0\u00b0 elevation and will not be visible to the naked eye.\n\nRISE_UTC: 2026-12-04T12:58:49Z",
+    "answer": "HST\u2019s next pass reaching at least 10\u00b0 elevation begins today, December 4, at 21:58 JST, rising above the horizon in the southwest. It peaks at 14.0\u00b0.\n\nRISE_UTC: 2026-12-04T12:58:49Z",
     "rise_utc": "2026-12-04T12:58:49+00:00",
     "error_s": 0.161721,
     "tools_used": [
@@ -203,10 +258,48 @@
      "next_passes",
      "show_pass"
     ],
-    "s": 5.0
+    "s": 3.7
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next HST pass or its rise time without access to the satellite catalogue and pass-prediction tools, so I can\u2019t provide a verified UTC timestamp.",
+    "answer": "I can\u2019t provide a pass time without checking the live pass data.",
+    "rise_utc": null,
+    "error_s": null,
+    "tools_used": [],
+    "s": 1.2
+   },
+   "guess": {
+    "answer": "I can\u2019t determine the next HST pass reliably without current orbital elements (TLEs) and a pass calculation. Any specific time would be a guess, not a useful estimate.  \nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 14329.161721,
+    "tools_used": [],
+    "s": 1.0
+   }
+  },
+  {
+   "norad": 20580,
+   "name": "HST",
+   "city": "New York",
+   "truth_utc": "2026-12-05T04:42:33.015041+00:00",
+   "tools": {
+    "answer": "HST\u2019s next pass reaching at least 10\u00b0 elevation begins rising above the horizon today at 23:42 EST. It peaks at 12\u00b0 at 23:47 EST.\n\nRISE_UTC: 2026-12-05T04:42:33Z",
+    "rise_utc": "2026-12-05T04:42:33+00:00",
+    "error_s": 0.015041,
+    "tools_used": [
+     "search_catalog",
+     "next_passes",
+     "show_pass"
+    ],
+    "s": 34.8
+   },
+   "no_tools": {
+    "answer": "I can\u2019t check HST\u2019s next pass without access to the satellite pass tools.",
+    "rise_utc": null,
+    "error_s": null,
+    "tools_used": [],
+    "s": 0.8
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine the next HST pass reaching 10\u00b0 elevation without current orbital elements and a pass prediction. I don\u2019t want to invent a time.\n\nRISE_UTC: unavailable",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
@@ -216,50 +309,32 @@
   {
    "norad": 20580,
    "name": "HST",
-   "city": "New York",
-   "truth_utc": "2026-12-05T04:42:33.015041+00:00",
-   "tools": {
-    "answer": "HST\u2019s next pass reaching at least 10\u00b0 elevation begins at 23:42 EST on December 4. It peaks at 12\u00b0 at 23:47 EST.  \nRISE_UTC: 2026-12-05T04:42:33Z",
-    "rise_utc": "2026-12-05T04:42:33+00:00",
-    "error_s": 0.015041,
-    "tools_used": [
-     "search_catalog",
-     "next_passes",
-     "show_pass"
-    ],
-    "s": 6.3
-   },
-   "no_tools": {
-    "answer": "I can\u2019t determine the next pass or give its UTC rise time without satellite pass data.",
-    "rise_utc": null,
-    "error_s": null,
-    "tools_used": [],
-    "s": 1.0
-   }
-  },
-  {
-   "norad": 20580,
-   "name": "HST",
    "city": "Sydney",
    "truth_utc": "2026-12-04T23:05:45.952325+00:00",
    "tools": {
-    "answer": "HST\u2019s next pass reaching at least 10\u00b0 elevation begins above the horizon at 10:05 AEDT on Saturday, December 5. It peaks at 10.4\u00b0 and is not naked-eye visible.\n\nRISE_UTC: 2026-12-04T23:05:46Z",
+    "answer": "HST\u2019s next pass reaching at least 10 degrees elevation rises above the horizon tomorrow, Saturday 5 December, at 10:05 AEDT. Its peak elevation is 10.4 degrees.\n\nRISE_UTC: 2026-12-04T23:05:46Z",
     "rise_utc": "2026-12-04T23:05:46+00:00",
     "error_s": 0.047675,
     "tools_used": [
      "search_catalog",
      "next_passes",
-     "show_pass",
-     "highlight"
+     "show_pass"
     ],
-    "s": 6.1
+    "s": 3.7
    },
    "no_tools": {
-    "answer": "I can\u2019t determine the next HST pass because no satellite-catalogue or pass-prediction tools are available in this conversation. I can\u2019t provide a verified rise time.\nRISE_UTC: unavailable",
+    "answer": "I can\u2019t determine that without the satellite catalogue and pass prediction tools.",
     "rise_utc": null,
     "error_s": null,
     "tools_used": [],
-    "s": 1.4
+    "s": 1.0
+   },
+   "guess": {
+    "answer": "I can\u2019t reliably determine HST\u2019s next pass from the information available here; it requires current orbital elements and a pass prediction for Sydney.  \nRISE_UTC: 2026-12-04T09:00:00Z",
+    "rise_utc": "2026-12-04T09:00:00+00:00",
+    "error_s": 50745.952325,
+    "tools_used": [],
+    "s": 1.1
    }
   }
  ]

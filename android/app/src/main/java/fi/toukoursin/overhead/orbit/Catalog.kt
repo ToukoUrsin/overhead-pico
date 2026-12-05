@@ -5,12 +5,12 @@ import kotlin.math.sqrt
 
 enum class SatGroup(val label: String) {
     STATION("Crewed stations"), STARLINK("Starlink"), ONEWEB("OneWeb"), KUIPER("Kuiper"),
-    GNSS("Navigation (GPS, Galileo, GLONASS, BeiDou)"), IRIDIUM("Iridium"), OTHER("Everything else");
+    GPS("GPS"), GNSS("Other navigation (Galileo, GLONASS, BeiDou)"), IRIDIUM("Iridium"), OTHER("Everything else");
 
     companion object {
         fun parse(s: String) = when (s) {
             "station" -> STATION; "starlink" -> STARLINK; "oneweb" -> ONEWEB; "kuiper" -> KUIPER
-            "gnss" -> GNSS; "iridium" -> IRIDIUM; else -> OTHER
+            "gps" -> GPS; "gnss" -> GNSS; "iridium" -> IRIDIUM; else -> OTHER
         }
     }
 }
@@ -51,7 +51,9 @@ class Catalog(val sats: List<SatInfo>, val recs: Array<Satrec>, val sourceLine: 
                 )
                 val rec = Satrec.from(el)
                 if (rec.error != 0) continue
-                sats.add(SatInfo(sats.size, el, SatGroup.parse(f[10]), f[11]))
+                val n = el.name.uppercase()
+                val group = if (n.startsWith("NAVSTAR") || n.startsWith("GPS ")) SatGroup.GPS else SatGroup.parse(f[10])
+                sats.add(SatInfo(sats.size, el, group, f[11]))
                 recs.add(rec)
             }
             return Catalog(sats, recs.toTypedArray(), source)

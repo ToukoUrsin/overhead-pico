@@ -190,7 +190,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val colors = mapOf(
             SatGroup.STATION to floatArrayOf(1f, 0.38f, 0.28f), SatGroup.STARLINK to floatArrayOf(0.78f, 0.85f, 1f),
             SatGroup.ONEWEB to floatArrayOf(0.3f, 0.86f, 0.78f), SatGroup.KUIPER to floatArrayOf(1f, 0.72f, 0.3f),
-            SatGroup.GNSS to floatArrayOf(0.5f, 1f, 0.5f), SatGroup.IRIDIUM to floatArrayOf(0.76f, 0.58f, 1f),
+            SatGroup.GPS to floatArrayOf(0.45f, 1f, 0.45f), SatGroup.GNSS to floatArrayOf(0.5f, 0.9f, 0.7f), SatGroup.IRIDIUM to floatArrayOf(0.76f, 0.58f, 1f),
             SatGroup.OTHER to floatArrayOf(0.9f, 0.9f, 0.88f),
         )
         state.catalog?.let { cat ->
@@ -402,6 +402,14 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             }
         }
         if (n > 0) passMarker.place(Vector3(p[0], p[1], p[2]))
+    }
+
+    /** Bearing of a sky azimuth relative to the way the user faced the globe, degrees, positive = to the left. */
+    fun relativeToFacing(azDeg: Double): Double {
+        var d = Math.toDegrees((northYaw - headYaw).toDouble()) - azDeg
+        while (d > 180) d -= 360
+        while (d < -180) d += 360
+        return d
     }
 
     fun skyPoint(azDeg: Double, elDeg: Double, out: FloatArray, o: Int) {

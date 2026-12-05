@@ -28,7 +28,8 @@ object Meshes {
         raw.populateVertexBuffer(1) { buf -> for (k in 0 until n) buf.putInt(k * 4, -1); true }
     }
 
-    /** UV sphere with equirectangular texture coordinates (u = 0 at 180 W, v = 0 at the north pole). */
+    /** UV sphere with equirectangular texture coordinates (u = 0 at 180 W). The renderer's v axis runs from the bottom
+     *  of the bitmap, so v = 1 at the north pole puts the top row of the map (north) at the top of the globe. */
     fun globe(name: String, radius: Float = 1f, stacks: Int = 64, slices: Int = 128): MeshResource {
         val vCount = (stacks + 1) * (slices + 1)
         val iCount = stacks * slices * 6
@@ -55,7 +56,7 @@ object Meshes {
                     val lon = -PI + 2 * PI * j / slices
                     val x = cos(lat) * cos(lon); val y = cos(lat) * sin(lon); val z = sin(lat)
                     buf.putFloat(o, (x * radius).toFloat()); buf.putFloat(o + 4, (z * radius).toFloat()); buf.putFloat(o + 8, (-y * radius).toFloat())
-                    buf.putFloat(o + 12, j.toFloat() / slices); buf.putFloat(o + 16, i.toFloat() / stacks)
+                    buf.putFloat(o + 12, j.toFloat() / slices); buf.putFloat(o + 16, 1f - i.toFloat() / stacks)
                     o += stride
                 }
             }
