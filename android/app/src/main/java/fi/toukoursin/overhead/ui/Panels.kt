@@ -87,7 +87,7 @@ fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
     }
 }
 
-fun fmtTime(jd: Double, tz: String, pattern: String = "EEE HH:mm"): String {
+fun fmtTime(jd: Double, tz: String, pattern: String = "EEE d MMM HH:mm"): String {
     val zone = runCatching { ZoneId.of(tz) }.getOrDefault(ZoneId.of("UTC"))
     return DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH).withZone(zone).format(Instant.ofEpochMilli(Astro.millisFromJd(jd)))
 }
@@ -209,7 +209,9 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
         if (sat == null) { Body("Tap a highlighted satellite, or ask about one.", Ink.soft); return@Card }
         Title(sat.name)
         Body("NORAD " + sat.norad + " · " + sat.intlDes + " · " + sat.group.label, Ink.soft, 15)
-        val live = state.selectedLive
+        // Only show live numbers and passes computed for this satellite (not the previous selection's).
+        val live = state.selectedLive?.takeIf { it.norad == sat.norad }
+        val passes = state.selectedPasses.filter { it.norad == sat.norad }
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             Stat("altitude", live?.let { it.altKm.roundToInt().toString() + " km" } ?: "–")
             Stat("speed", live?.let { String.format(Locale.ROOT, "%.2f km/s", it.speedKmS) } ?: "–")
@@ -224,17 +226,18 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.line))
         Eyebrow("Next passes over " + state.observer.name)
         val now = state.simJd()
-        if (state.selectedPasses.isEmpty()) Body("No pass peaking above 10° in the next 2 days.", Ink.soft, 16)
-        for (p in state.selectedPasses.take(4)) {
+        if (passes.isEmpty()) Body(if (state.selectedPasses.isEmpty()) "No pass peaking above 10° in the next 2 days." else "Working out passes…", Ink.soft, 16)
+        for (p in passes.take(4)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth().clickable { onShowPass(p) }.semantics { contentDescription = "Show pass " + fmtTime(p.aosJd, state.observer.tz) }.padding(vertical = 4.dp)) {
-                Text(fmtTime(p.aosJd, state.observer.tz), color = Ink.ink, fontSize = 18.sp, modifier = Modifier.width(120.dp))
+                Text(fmtTime(p.aosJd, state.observer.tz), color = Ink.ink, fontSize = 18.sp, modifier = Modifier.width(170.dp))
                 Text(p.maxElDeg.roundToInt().toString() + "° max · " + Astro.compass(p.aosAzDeg) + "→" + Astro.compass(p.losAzDeg), color = Ink.soft, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Text(if (p.visible) "visible" else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 15.sp)
             }
         }
-        if (state.selectedPasses.isNotEmpty() && state.selectedPasses.take(4).none { it.visible })
-            Body("None of these is visible to the eye (daylight or Earth's shadow). Ask when you can see it.", Ink.faint, 14)
+        if (passes.isNotEmpty() && passes.take(4).none { it.visible })
+            Body(if (passes.take(4).any { it.tooFar }) "None of these is visible to the eye: this satellite is too far away to see without a telescope."
+                 else "None of these is visible to the eye (daylight or Earth's shadow). Ask when you can see it.", Ink.faint, 14)
     }
 }
 
@@ -318,8 +321,12 @@ fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit, onSetN
         Body("Rises " + fmtTime(p.aosJd, state.observer.tz) + " in the " + Astro.compass(p.aosAzDeg) +
             ", highest " + p.maxElDeg.roundToInt() + "° at " + fmtTime(p.tcaJd, state.observer.tz, "HH:mm:ss") +
             ", sets in the " + Astro.compass(p.losAzDeg) + ".", Ink.ink, 16)
-        Body((if (p.visible) "Sunlit against a dark sky: visible to the naked eye. " else "Not sunlit against a dark sky; not naked-eye visible. ") +
+        Body((if (p.visible) "Sunlit against a dark sky: visible to the naked eye. "
+              else if (p.tooFar) String.format(Locale.ROOT, "Sunlit, but %,.0f km away: too faint to see without a telescope. ", p.peakRangeKm)
+              else "Not sunlit against a dark sky; not naked-eye visible. ") +
             fmtIn(p.aosJd, state.simJd()).replaceFirstChar { it.uppercase() } + ".", if (p.visible) Ink.ok else Ink.soft, 14)
+        val ageD = sat?.let { p.tcaJd - it.el.epochJd } ?: 0.0
+        if (ageD > 3) Body(String.format(Locale.ROOT, "The orbit data is %.0f days old at this pass, so the times may shift by seconds to minutes as new data arrives.", ageD), Ink.faint, 14)
         Body(if (state.northSet) "North set by you. Face north again and tap Set north to realign." else "North is where you faced at launch (the headset has no compass). Face true north and tap Set north to align the sky.", Ink.faint, 14)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(if (state.replaying) "Replaying…" else "Replay pass", active = true) { if (!state.replaying) onReplay() }

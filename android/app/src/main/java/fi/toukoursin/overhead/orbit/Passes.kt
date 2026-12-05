@@ -4,9 +4,18 @@ package fi.toukoursin.overhead.orbit
 class Pass(
     val norad: Int, val aosJd: Double, val tcaJd: Double, val losJd: Double,
     val maxElDeg: Double, val aosAzDeg: Double, val tcaAzDeg: Double, val losAzDeg: Double,
-    /** Satellite sunlit while the observer's sky is dark (Sun below -6 deg) at culmination. */
+    /** Satellite sunlit while the observer's sky is dark (Sun below -6 deg) at culmination, and close enough to see. */
     val visible: Boolean,
-)
+    /** Distance from the observer at culmination. */
+    val peakRangeKm: Double = 0.0,
+) {
+    val sunlitInDarkSky get() = visible || tooFar
+    /** Sunlit in a dark sky but too far away to see without a telescope (MEO/GEO/HEO). */
+    var tooFar: Boolean = false
+}
+
+/** Beyond this range at culmination even large satellites are far too faint for the naked eye. */
+const val NAKED_EYE_MAX_RANGE_KM = 2000.0
 
 class TrackPoint(val jd: Double, val azDeg: Double, val elDeg: Double, val sunlit: Boolean)
 
@@ -49,9 +58,11 @@ object Passes {
                 if (maxEl >= minMaxEl) {
                     val st = Sgp4.propagateJd(rec, tca)
                     val sun = Astro.sunDir(tca)
-                    val vis = st != null && Astro.sunlit(st.rx, st.ry, st.rz, sun) && Astro.sunElevation(obs, tca) < -6.0
+                    val lit = st != null && Astro.sunlit(st.rx, st.ry, st.rz, sun) && Astro.sunElevation(obs, tca) < -6.0
+                    val range = lt?.rangeKm ?: 0.0
                     out.add(Pass(rec.noradId, aos, tca, los, maxEl, lookAt(rec, obs, aos)?.azDeg ?: 0.0,
-                        lt?.azDeg ?: 0.0, lookAt(rec, obs, los)?.azDeg ?: 0.0, vis))
+                        lt?.azDeg ?: 0.0, lookAt(rec, obs, los)?.azDeg ?: 0.0, lit && range <= NAKED_EYE_MAX_RANGE_KM, range)
+                        .also { it.tooFar = lit && range > NAKED_EYE_MAX_RANGE_KM })
                 }
                 t = u; prev = el(rec, obs, t)
                 continue

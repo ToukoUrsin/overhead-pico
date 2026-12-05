@@ -15,7 +15,7 @@ import fi.toukoursin.overhead.orbit.SatGroup
 
 class ToolStep(val tool: String, val args: String, val summary: String, val ms: Long)
 
-class LiveSat(val latDeg: Double, val lonDeg: Double, val altKm: Double, val speedKmS: Double, val sunlit: Boolean)
+class LiveSat(val norad: Int, val latDeg: Double, val lonDeg: Double, val altKm: Double, val speedKmS: Double, val sunlit: Boolean)
 
 /** Everything the panels show. Mutated on the main thread. */
 class AppState {

@@ -4,6 +4,7 @@ Every satellite above you, in your room. A mixed-reality app for PICO, built wit
 
 - A globe of every active satellite in the CelesTrak catalogue (about 17,000 objects) sits in front of you, propagated on the device with a Kotlin port of SGP4.
 - Ask a question ("When can I see the ISS from here?"). An AI agent answers using real orbital tools (catalogue search, SGP4 state, Skyfield pass prediction, what is overhead, geocoding), and its tool calls drive the scene: it selects satellites, filters groups, moves the clock and draws the pass.
+- "Naked-eye visible" means the satellite is sunlit while the observer's sky is dark (Sun below −6°) and it is within 2,000 km at its highest point; farther satellites (navigation, geostationary) are marked as too faint to see without a telescope. This is a geometric test, not a brightness model.
 - The pass is drawn as an arc on a sky dome around you with rise, highest point and set labels, and a spatial sound plays along it on replay. Face north and tap "Set north" to line the arc up with the real sky. The headset recomputes the pass with its own SGP4 and pass finder, from the same orbital elements the agent used, and shows how far apart the two answers are.
 
 Website and live agent demo: https://hk-pico-space-program.fly.dev
@@ -59,7 +60,7 @@ From `numbers.json` (see `eval/`):
 
 - On-device SGP4 vs the python-sgp4 reference: largest position difference 35 µm over 17,071 test points from 283 satellites.
 - On-device pass finder vs Skyfield: 2,828 of 2,831 reference passes matched (none missed that peak above 1°), rise time median 0.02 s, largest 0.28 s, over 40 satellites and 6 cities for 2 days (`android/tools/gen_pass_vectors.py`, `PassesReferenceTest`).
-- Agent pass rise times vs Skyfield: median 0.28 s, largest 0.41 s, over 10 questions (ISS, Tianhe and Hubble over Helsinki, Tokyo, New York and Sydney).
+- Agent pass rise times vs a separate Skyfield run: median 0.28 s, largest 0.41 s, over 10 questions (ISS, Tianhe and Hubble over Helsinki, Tokyo, New York and Sydney). The agent's own pass tool is Skyfield, so this measures that the agent reports its tools' numbers faithfully instead of inventing them; the baseline below shows what happens without tools.
 - The same model without tools, told to give its best single estimate: a rise time for 7 of the 10 questions, off by a median 4.4 h (264 min), none within 5 min. Asked plainly without tools it gave a time in 1 of 40 tries over 4 runs (all runs are kept in numbers.json).
 
 ## AI use

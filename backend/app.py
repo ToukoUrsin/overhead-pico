@@ -266,7 +266,11 @@ def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8)
         out.append({"norad": int(row["NORAD_CAT_ID"]), "name": row["OBJECT_NAME"], "group": cat.groups[i],
                     "intl_des": row.get("OBJECT_ID", ""), "elements_age_h": round((ctx.t.tt - 69.184 / 86400 - jd_of(row["EPOCH"])) * 24, 1)})
     all_norads = [int(cat.rows[i]["NORAD_CAT_ID"]) for i in idx[:400]]
-    return {"total_matches": total, "results": out, "norads_first_400": all_norads if (group or pref) else None}, \
+    res = {"total_matches": total, "results": out, "norads_first_400": all_norads if (group or pref) else None}
+    if total > len(out):
+        res["note"] = ("%d satellites match; only the first %d are listed. Any pass or position you then give is for the satellite you picked, "
+                       "not for the whole group: name it in your answer." % (total, len(out)))
+    return res, \
         str(total) + " match" + ("" if total == 1 else "es") + (": " + ", ".join(o["name"] for o in out[:3]) if out else "")
 
 
@@ -289,6 +293,10 @@ def t_get_state(ctx, cat, norad: int, time: str = "", offset_minutes: float = 0)
            "from_observer": {"elevation_deg": round(alt.degrees, 1), "azimuth_deg": round(az.degrees, 1),
                              "direction": compass(az.degrees), "range_km": round(dist.km, 0)},
            "period_min": round(1440 / float(row["MEAN_MOTION"]), 1), "inclination_deg": float(row["INCLINATION"])}
+    age_d = t.tt - 69.184 / 86400 - jd_of(row["EPOCH"])
+    if abs(age_d) > 30:
+        res["warning"] = ("This time is %.0f days %s the epoch of the orbit elements (%s). SGP4 is only reliable within days to a few weeks of the epoch, "
+                          "so this position is not trustworthy; say so." % (abs(age_d), "after" if age_d > 0 else "before", row["EPOCH"][:10]))
     ctx.actions.append({"type": "select", "norad": int(norad)})
     return res, row["OBJECT_NAME"] + ": " + str(round(h)) + " km up, el " + str(round(alt.degrees)) + "° from " + ctx.name
 
@@ -318,13 +326,20 @@ def _all_passes(ctx, cat, i, t0, days):
     return out
 
 
+NAKED_EYE_MAX_RANGE_KM = 2000
+
+
 def _detail(ctx, cat, i, p):
     if "visible" in p: return p
     sat = cat.sat(i); topo = sat - ctx.topos
     az = lambda tt: topo.at(tt).altaz()[1].degrees
     sunlit = bool(sat.at(p["tca"]).is_sunlit(eph))
     sun_alt = (EARTH + ctx.topos).at(p["tca"]).observe(SUN).apparent().altaz()[0].degrees
-    p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), visible=bool(sunlit and sun_alt < -6))
+    rng = float(topo.at(p["tca"]).altaz()[2].km)
+    lit_dark = bool(sunlit and sun_alt < -6)
+    # Sunlit against a dark sky is not enough: beyond ~2,000 km (MEO, GEO, HEO) a satellite is far too faint for the naked eye.
+    p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng,
+             visible=lit_dark and rng <= NAKED_EYE_MAX_RANGE_KM, too_far=lit_dark and rng > NAKED_EYE_MAX_RANGE_KM)
     return p
 
 
@@ -360,23 +375,38 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "los_local": ctx.local(p["los"]), "max_elevation_deg": round(p["max_el"], 1),
             "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
-            "naked_eye_visible": p["visible"]} for p in ps]
+            "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
+            **({"too_far_to_see": True} if p["too_far"] else {})} for p in ps]
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
     allp = _all_passes(ctx, cat, i, t0, days)
     out = {"norad": int(norad), "name": name, "observer": ctx.name, "searched_from_local": ctx.local(t0), "searched_days": days,
            "only_passes_peaking_above_deg": thr, "only_naked_eye_visible": bool(visible_only), "passes": res,
            "passes_above_horizon_in_window": len(allp)}
+    matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
+    out["matching_passes_in_window"] = len(matching)
+    if len(matching) > len(res): out["shown"] = "the first %d of %d matching passes" % (len(res), len(matching))
+    if res:
+        age_d = ps[0]["tca"].tt - 69.184 / 86400 - jd_of(row["EPOCH"])
+        if age_d > 3: out["drift_note"] = "The orbit elements are %.0f days old at the first pass; its times may shift by seconds to minutes as new elements arrive." % age_d
+    if any(p["too_far"] for p in _passes(ctx, cat, i, t0, days, thr, 3)):
+        out["too_far_note"] = "%s is sunlit in a dark sky on some passes but more than %d km away: too faint to see without a telescope." % (name, NAKED_EYE_MAX_RANGE_KM)
     if not res:
         low = [p for p in allp if p["max_el"] < thr]
-        if low: out["note"] = "%d lower passes in this window peak below %g° (highest %.1f°)." % (len(low), thr, max(p["max_el"] for p in low))
+        if low and visible_only:
+            lowvis = [p for p in low if _detail(ctx, cat, i, p)["visible"]]
+            out["note"] = ("No visible pass peaks above %g°. %d visible lower passes peak below it (highest %.1f°, first rising %s); call next_passes again with min_max_elevation_deg=0 to get them." %
+                           (thr, len(lowvis), max(p["max_el"] for p in lowvis), ctx.local(lowvis[0]["aos"])) if lowvis
+                           else "No visible pass at any elevation in this window (%d lower passes, none sunlit in a dark sky)." % len(low))
+        elif low: out["note"] = "%d lower passes in this window peak below %g° (highest %.1f°)." % (len(low), thr, max(p["max_el"] for p in low))
         elif not allp:
             inc = float(row["INCLINATION"]); h = (1440 / float(row["MEAN_MOTION"]) / 84.49) ** (2 / 3) * 6378 - 6378
             reach = inc + math.degrees(math.acos(6378 / (6378 + max(h, 100))))
             out["note"] = ("This orbit (inclination %.1f°, about %d km up) never rises above the horizon at latitude %.1f°." % (inc, h, abs(ctx.lat))
                            if abs(ctx.lat) > reach and inc < 90 else "It does not rise above the horizon in this window.")
-    what = ("visible " if visible_only else "") + ("pass" if len(res) == 1 else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
-    return out, str(len(res)) + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
+    what = ("naked-eye visible " if visible_only else "") + ("pass" if len(matching) == 1 else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
+    shown = ("showing " + str(len(res)) + " of " + str(len(matching))) if len(matching) > len(res) else str(len(matching))
+    return out, shown + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
 
 
 def at_time(ctx, time: str = "", offset_minutes: float = 0):
@@ -460,7 +490,8 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
                         "elements": _elements(cat.rows[i])})
     drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
              "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
-             "naked_eye_visible": p["visible"]}
+             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"])}
+    if p["too_far"]: drawn["too_far_to_see"] = True
     return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
             "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass" + (" across the room" if ctx.client != "web" else " on the sky chart")
 
@@ -481,7 +512,7 @@ TOOLS = {
         {"norads": {"type": "array", "items": {"type": "integer"}}, "label": {"type": "string"}}, ["norads"]),
     "filter_groups": (t_filter_groups, "Show only these constellations on the globe (empty list = all). gps = only the US GPS satellites; gnss = Galileo, GLONASS, BeiDou and QZSS.",
         {"groups": {"type": "array", "items": {"type": "string", "enum": GROUPS}}}, ["groups"]),
-    "set_time": (t_set_time, "Move the app clock: absolute ISO UTC time or minutes offset, and a playback rate (1 = real time, up to 600).",
+    "set_time": (t_set_time, "Move the app clock: absolute ISO UTC time or minutes offset, and a playback rate (1 = real time, up to 600). Leave rate at 1 unless the user asks to speed time up.",
         {"iso": {"type": "string"}, "offset_minutes": {"type": "number"}, "rate": {"type": "number"}}, []),
     "set_observer": (t_set_observer, "Change the observer to a named place (geocoded).", {"place": {"type": "string"}}, ["place"]),
     "show_pass": (t_show_pass, "Draw one pass of a satellite across the user's room (arc on the sky dome, spatial audio) so they can see where to look. Call after next_passes.",
@@ -500,7 +531,13 @@ Rules:
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
 - When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation.
 - If next_passes returns no passes, report its note (lower passes, or an orbit that never rises here) and the threshold it used.
-- "GPS" means only the US GPS constellation (group gps); other navigation systems are gnss. Use highlight/filter_groups to make the globe match your answer. Use set_time for fast-forward or "what will it look like at".
+- "GPS" means only the US GPS constellation (group gps); other navigation systems are gnss.
+- To show a group ("show me every GPS satellite"): call filter_groups with that one group, then whats_overhead with that group and min_elevation_deg=0, and say how many of them are above the horizon now and name the highest. Do not call highlight.
+- "What is overhead" uses whats_overhead with its default 10° unless the user names another elevation; say "above 10°".
+- For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
+- Naked-eye visible means sunlit against a dark sky and within 2,000 km. If a pass has too_far_to_see, say the satellite is too faint to see without a telescope; never call it visible.
+- You cannot check passes for a whole constellation (Starlink, OneWeb, GPS). Say so, and name the one satellite you checked; for what is up now use whats_overhead with the group.
+- If a tool returns a warning, drift_note or too_far_note, say it briefly. If next_passes shows the first N of M passes, never call the one you drew the only pass.
 - Answer in at most 60 words, plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
 {client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local} ({utc}). Selected satellite: {selected}."""
 WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe, room or app clock here, and the drawn pass appears as a sky chart. Do not mention the globe, the room, highlighting, selecting or any view; for a request to show satellites, say how many there are and name a few; for a later time or a fast-forward, pass offset_minutes (or start for passes) instead of moving a clock.\n"
@@ -509,8 +546,28 @@ client = None
 def llm():
     global client
     if client is None:
-        client = OpenAI(base_url=RELAY, api_key=os.environ.get("RELAY_TOKEN", "missing"), timeout=60)
+        client = OpenAI(base_url=RELAY, api_key=os.environ.get("RELAY_TOKEN", "missing"), timeout=60, max_retries=0)
     return client
+
+
+# The relay allows 30 model calls a minute per token; each question makes several. Queue calls under that limit
+# (and retry a 429) instead of failing the question.
+_calls, _calls_lock = deque(), threading.Lock()
+def chat(**kw):
+    from openai import RateLimitError
+    for attempt in range(4):
+        while True:
+            with _calls_lock:
+                now = time.time()
+                while _calls and now - _calls[0] > 60: _calls.popleft()
+                if len(_calls) < 27: _calls.append(now); break
+                wait = 60 - (now - _calls[0]) + 0.05
+            time.sleep(min(wait, 5))
+        try:
+            return llm().chat.completions.create(**kw)
+        except RateLimitError:
+            if attempt == 3: raise
+            time.sleep(2 + 3 * attempt)
 
 
 def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
@@ -522,7 +579,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
     for _ in range(max_turns):
         specs = [s for s in TOOL_SPECS if ctx.client != "web" or s["function"]["name"] not in ("highlight", "filter_groups", "set_time")]
         kw = {"tools": specs, "tool_choice": "auto"} if use_tools else {}
-        r = llm().chat.completions.create(model=MODEL, messages=msgs, max_completion_tokens=900, **kw)
+        r = chat(model=MODEL, messages=msgs, max_completion_tokens=900, **kw)
         m = r.choices[0].message
         if not m.tool_calls:
             return (m.content or "").strip()
@@ -540,7 +597,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
             msgs.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(res, default=str)[:6000]})
     # Out of tool turns: answer from what the tools returned so far rather than failing.
     msgs.append({"role": "user", "content": "Answer now from the tool results above only, in at most 60 words. If they do not answer the question, say what you found and what is missing."})
-    r = llm().chat.completions.create(model=MODEL, messages=msgs, max_completion_tokens=600)
+    r = chat(model=MODEL, messages=msgs, max_completion_tokens=600)
     return (r.choices[0].message.content or "").strip() or "I could not finish that one. Try asking about one satellite or one place."
 
 
@@ -574,6 +631,12 @@ class AskIn(BaseModel):
 @app.post("/api/ask")
 def ask(body: AskIn, request: Request):
     if not body.question.strip(): raise HTTPException(400, "Ask a question first.")
+    obs = body.observer or {}
+    try:
+        lat, lon = float(obs.get("lat", 60.1699)), float(obs.get("lon", 24.9384))
+        ok = -90 <= lat <= 90 and -180 <= lon <= 180
+    except (TypeError, ValueError): ok = False
+    if not ok: raise HTTPException(400, "Observer latitude must be between -90 and 90 and longitude between -180 and 180.")
     limit(request.headers.get("fly-client-ip") or (request.client.host if request.client else "?"))
     try: st = datetime.fromisoformat(body.sim_time.replace("Z", "+00:00")) if body.sim_time else datetime.now(timezone.utc)
     except Exception: st = datetime.now(timezone.utc)

@@ -111,8 +111,12 @@ fun OverheadStage() {
         when (a) {
             is AgentAction.Select -> state.selected = a.norad
             is AgentAction.Highlight -> { state.highlight = a.norads.take(40); state.highlightLabel = a.label }
-            is AgentAction.Groups -> state.groups =
-                if (a.groups.isEmpty()) SatGroup.entries.toSet() else a.groups.map { SatGroup.parse(it) }.toSet()
+            is AgentAction.Groups -> {
+                state.groups = if (a.groups.isEmpty()) SatGroup.entries.toSet() else a.groups.map { SatGroup.parse(it) }.toSet()
+                // Drop a selection (and its orbit ring) that the filter now hides.
+                val selGroup = state.selected?.let { cat?.byNorad(it)?.group }
+                if (selGroup != null && selGroup !in state.groups) { state.selected = null; state.selectedLive = null }
+            }
             is AgentAction.SetTime -> {
                 val ms = a.iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: state.simMillis()
                 state.setSim(ms, a.rate)
@@ -137,8 +141,8 @@ fun OverheadStage() {
                 val mine = Passes.find(cat.recs[sat.index], state.observer, aosAgent - 15.0 / 1440, 0.1, 0.0, 1).firstOrNull()
                 if (mine != null) {
                     val d = (mine.aosJd - aosAgent) * 86400
-                    state.crossCheck = "Cross-check: agent (Skyfield) says rise " + fmtTime(aosAgent, state.observer.tz, "HH:mm:ss") +
-                        ", this headset's SGP4 says " + fmtTime(mine.aosJd, state.observer.tz, "HH:mm:ss") +
+                    state.crossCheck = "Cross-check: agent (Skyfield) says rise " + fmtTime(aosAgent, state.observer.tz, "HH:mm:ss.S") +
+                        ", this headset's SGP4 says " + fmtTime(mine.aosJd, state.observer.tz, "HH:mm:ss.S") +
                         " (" + String.format(java.util.Locale.ROOT, "%.1f", abs(d)) + " s apart)."
                     state.selected = a.norad
                     state.passFromAnswer = true

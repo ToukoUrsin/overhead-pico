@@ -102,6 +102,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
     val markerNorad = HashMap<Entity, Int>()
     private lateinit var selMarker: ModelEntity
     private lateinit var selOrbit: Meshes.LineStrip
+    private lateinit var selOrbitEntity: ModelEntity
     private lateinit var pin: ModelEntity
 
     /** Sky dome (centred on the user's head). */
@@ -161,7 +162,8 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         selMarker = ModelEntity(MeshResource.createSphere(0.045f), unlit(1f, 1f, 1f)).apply { enabled = false }
         earthSys.addChild(selMarker)
         selOrbit = Meshes.LineStrip("sel-orbit", 180, loop = true)
-        earthSys.addChild(ModelEntity(selOrbit.mesh, unlit(1f, 1f, 1f, 0.9f, BlendingMode.TRANSPARENT)))
+        selOrbitEntity = ModelEntity(selOrbit.mesh, unlit(1f, 1f, 1f, 0.9f, BlendingMode.TRANSPARENT))
+        earthSys.addChild(selOrbitEntity)
 
         // Sky dome: horizon ring, pass arc and a marker that carries the spatial ping.
         horizon = Meshes.LineStrip("horizon", 96, loop = true)
@@ -343,7 +345,8 @@ class OrbitScene(private val context: Context, private val state: AppState) {
     private var lastOrbitJd = 0.0
     private fun updateSelected(cat: Catalog, jd: Double) {
         val sat = state.selected?.let { cat.byNorad(it) }
-        if (sat == null) { selMarker.enabled = false; return }
+        if (sat == null) { selMarker.enabled = false; selOrbitEntity.enabled = false; lastOrbitFor = -1; return }
+        selOrbitEntity.enabled = true
         val rec = cat.recs[sat.index]
         val st = Sgp4.propagateJd(rec, jd) ?: run { selMarker.enabled = false; return }
         val tmp = FloatArray(3)
@@ -353,7 +356,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val e = DoubleArray(3)
         Astro.temeToEcef(st.rx, st.ry, st.rz, Sgp4.gstime(jd), e)
         val geo = Astro.ecefToGeodetic(e[0], e[1], e[2])
-        state.selectedLive = LiveSat(geo[0], geo[1], geo[2], kotlin.math.sqrt(st.vx * st.vx + st.vy * st.vy + st.vz * st.vz),
+        state.selectedLive = LiveSat(sat.norad, geo[0], geo[1], geo[2], kotlin.math.sqrt(st.vx * st.vx + st.vy * st.vy + st.vz * st.vz),
             Astro.sunlit(st.rx, st.ry, st.rz, Astro.sunDir(jd)))
         if (lastOrbitFor != sat.norad || kotlin.math.abs(jd - lastOrbitJd) > 0.02) {
             val period = 1440.0 / sat.el.meanMotion
