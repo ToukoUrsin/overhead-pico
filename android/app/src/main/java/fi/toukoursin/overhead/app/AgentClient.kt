@@ -80,11 +80,17 @@ object AgentClient {
     suspend fun fetchCelestrakDirect(cacheDir: java.io.File): Pair<String, Long>? = withContext(Dispatchers.IO) {
         val f = java.io.File(cacheDir, "celestrak_active.csv")
         if (f.exists() && System.currentTimeMillis() - f.lastModified() < 2 * 3600_000L && f.length() > 100_000) return@withContext f.readText() to f.lastModified()
+        // CelesTrak refuses (403) a repeat download within its 2-hour update cycle and blocks IPs that keep asking:
+        // after any refusal, don't ask again from this headset for 2 hours.
+        val refused = java.io.File(cacheDir, "celestrak_refused")
+        if (refused.exists() && System.currentTimeMillis() - refused.lastModified() < 2 * 3600_000L)
+            return@withContext if (f.exists() && f.length() > 100_000) f.readText() to f.lastModified() else null
         runCatching {
             val conn = (URL("https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 60_000
             }
             android.util.Log.i("Overhead", "celestrak direct: HTTP " + conn.responseCode)
+            if (conn.responseCode != 200) runCatching { refused.writeText(conn.responseCode.toString()) }
             if (conn.responseCode == 200) {
                 val t = conn.inputStream.bufferedReader().readText()
                 if (t.length > 100_000) { runCatching { f.writeText(t) }; t to System.currentTimeMillis() } else null
