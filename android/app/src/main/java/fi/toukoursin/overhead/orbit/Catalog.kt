@@ -58,6 +58,65 @@ class Catalog(val sats: List<SatInfo>, val recs: Array<Satrec>, val sourceLine: 
             }
             return Catalog(sats, recs.toTypedArray(), source)
         }
+
+        /** CelesTrak's own CSV (gp.php?GROUP=active&FORMAT=csv), fetched straight from the headset. */
+        fun parseCelestrak(text: String, source: String): Catalog {
+            val lines = text.lineSequence().filter { it.isNotBlank() }.iterator()
+            if (!lines.hasNext()) return Catalog(emptyList(), emptyArray(), source)
+            val h = splitCsv(lines.next().removePrefix("\uFEFF")).withIndex().associate { it.value.trim() to it.index }
+            fun ix(k: String) = h[k] ?: error("missing column $k")
+            val iName = ix("OBJECT_NAME"); val iId = ix("OBJECT_ID"); val iEp = ix("EPOCH"); val iMm = ix("MEAN_MOTION")
+            val iE = ix("ECCENTRICITY"); val iI = ix("INCLINATION"); val iR = ix("RA_OF_ASC_NODE"); val iW = ix("ARG_OF_PERICENTER")
+            val iM = ix("MEAN_ANOMALY"); val iN = ix("NORAD_CAT_ID"); val iB = ix("BSTAR")
+            val sats = ArrayList<SatInfo>(20000)
+            val recs = ArrayList<Satrec>(20000)
+            while (lines.hasNext()) {
+                val f = splitCsv(lines.next())
+                runCatching {
+                    val el = GpElements(
+                        noradId = f[iN].trim().toInt(), name = f[iName].trim(), epochJd = jdOf(f[iEp].trim()),
+                        meanMotion = f[iMm].toDouble(), eccentricity = f[iE].toDouble(), inclinationDeg = f[iI].toDouble(),
+                        raanDeg = f[iR].toDouble(), argPerigeeDeg = f[iW].toDouble(), meanAnomalyDeg = f[iM].toDouble(),
+                        bstar = f[iB].toDouble(),
+                    )
+                    val rec = Satrec.from(el)
+                    if (rec.error == 0) { sats.add(SatInfo(sats.size, el, groupOf(el.name), f[iId].trim())); recs.add(rec) }
+                }
+            }
+            return Catalog(sats, recs.toTypedArray(), source)
+        }
+
+        private fun splitCsv(line: String): List<String> {
+            if ('"' !in line) return line.split(',')
+            val out = ArrayList<String>(); val sb = StringBuilder(); var q = false
+            for (c in line) when {
+                c == '"' -> q = !q
+                c == ',' && !q -> { out.add(sb.toString()); sb.setLength(0) }
+                else -> sb.append(c)
+            }
+            out.add(sb.toString()); return out
+        }
+
+        private fun jdOf(epoch: String): Double {
+            val t = java.time.LocalDateTime.parse(epoch).toInstant(java.time.ZoneOffset.UTC)
+            return (t.epochSecond + t.nano / 1e9) / 86400.0 + 2440587.5
+        }
+
+        /** Same grouping as the backend's group_of. */
+        fun groupOf(name: String): SatGroup {
+            val u = name.uppercase()
+            return when {
+                u.startsWith("ISS (ZARYA)") || u.startsWith("CSS (TIANHE)") || u.startsWith("ISS ") || "TIANGONG" in u -> SatGroup.STATION
+                u.startsWith("STARLINK") -> SatGroup.STARLINK
+                u.startsWith("ONEWEB") -> SatGroup.ONEWEB
+                u.startsWith("KUIPER") -> SatGroup.KUIPER
+                u.startsWith("NAVSTAR") || u.startsWith("GPS ") || ("GPS" in u && "BIIR" in u) -> SatGroup.GPS
+                (u.startsWith("COSMOS 2") || u.startsWith("GLONASS")) && "GLONASS" in u -> SatGroup.GNSS
+                listOf("GSAT0", "GALILEO", "BEIDOU", "QZS", "IRNSS").any { u.startsWith(it) } -> SatGroup.GNSS
+                u.startsWith("IRIDIUM") -> SatGroup.IRIDIUM
+                else -> SatGroup.OTHER
+            }
+        }
     }
 }
 

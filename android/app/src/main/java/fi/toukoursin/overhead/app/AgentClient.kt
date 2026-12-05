@@ -75,6 +75,23 @@ object AgentClient {
         return AgentReply(j.optString("answer"), j.optString("model"), steps, actions)
     }
 
+    /** CelesTrak's active catalogue fetched by the headset itself. CelesTrak serves each address one full download per
+     *  2-hour update, so a copy is kept on the device and reused for 2 hours. Used when the backend only has its snapshot. */
+    suspend fun fetchCelestrakDirect(cacheDir: java.io.File): Pair<String, Long>? = withContext(Dispatchers.IO) {
+        val f = java.io.File(cacheDir, "celestrak_active.csv")
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() < 2 * 3600_000L && f.length() > 100_000) return@withContext f.readText() to f.lastModified()
+        runCatching {
+            val conn = (URL("https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 60_000
+            }
+            android.util.Log.i("Overhead", "celestrak direct: HTTP " + conn.responseCode)
+            if (conn.responseCode == 200) {
+                val t = conn.inputStream.bufferedReader().readText()
+                if (t.length > 100_000) { runCatching { f.writeText(t) }; t to System.currentTimeMillis() } else null
+            } else null
+        }.getOrNull() ?: if (f.exists() && f.length() > 100_000) f.readText() to f.lastModified() else null
+    }
+
     /** Fresh catalogue CSV from the backend (it caches CelesTrak and respects its update cadence). */
     suspend fun fetchCatalogCsv(): String? = withContext(Dispatchers.IO) {
         runCatching {

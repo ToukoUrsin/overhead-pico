@@ -305,7 +305,8 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             }
         }
         val ms = (System.nanoTime() - t0) / 1e6
-        for ((g, cloud) in clouds) cloud.update(groupPos.getValue(g), counts[g] ?: 0)
+        val boost = if (drawn in 1..600) 2.5f else 1f
+        for ((g, cloud) in clouds) { cloud.scale = boost; cloud.update(groupPos.getValue(g), counts[g] ?: 0) }
         state.propagateMs = ms
         state.drawnCount = drawn
 

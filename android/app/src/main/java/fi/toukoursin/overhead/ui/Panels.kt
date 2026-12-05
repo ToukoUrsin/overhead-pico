@@ -122,7 +122,7 @@ fun AskPanel(state: AppState, onAsk: (String) -> Unit) {
         Body(state.observer.name + " · " + fmtTime(state.simJd(), state.observer.tz, "EEE d MMM HH:mm") +
             (if (state.isLive) " · live" else " · simulated ×" + state.rate.roundToInt()), Ink.soft, 15)
         if (state.answer.isEmpty() && state.steps.isEmpty())
-            Body("Tap a question below or type your own. Drag the Earth to spin it; tap a highlighted satellite to select it.", Ink.soft, 16)
+            Body("Tap a question below or type your own. Tap a highlighted satellite on the globe to select it.", Ink.soft, 16)
         TextField(
             value = state.question,
             onValueChange = { state.question = it },

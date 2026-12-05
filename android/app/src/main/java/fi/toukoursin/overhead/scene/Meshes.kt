@@ -110,8 +110,11 @@ object Meshes {
         }
 
         /** [pos] holds x,y,z per satellite in scene units; [count] satellites are drawn, the rest collapse to the origin. */
+        /** Multiplies [size]; the globe draws bigger dots when it is filtered down to a few satellites. */
+        var scale = 1f
+
         fun update(pos: FloatArray, count: Int) {
-            val s = size
+            val s = size * scale
             var o = 0
             for (i in 0 until capacity) {
                 if (i < count) {

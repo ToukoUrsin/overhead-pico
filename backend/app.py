@@ -401,6 +401,8 @@ def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, t
     for i in np.where(el >= min_elevation_deg)[0]: counts[cat.groups[i]] += 1
     top = [{"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "group": cat.groups[i],
             "elevation_deg": round(a, 1), "direction": compass(z), "range_km": round(d)} for a, z, d, i in rows[:max(1, min(int(limit or 12), 40))]]
+    if ctx.client != "web" and top:  # mark the highest ones on the headset's globe so they can be tapped
+        ctx.actions.append({"type": "highlight", "norads": [x["norad"] for x in top[:12]], "label": "Highest in your sky"})
     return {"time_local": ctx.local(t), "above_elevation_deg": min_elevation_deg, "count_by_group": dict(counts),
             "total": int(sum(counts.values())), "highest": top}, \
         str(int(sum(counts.values()))) + " objects above " + ("%g" % min_elevation_deg) + "° elevation"

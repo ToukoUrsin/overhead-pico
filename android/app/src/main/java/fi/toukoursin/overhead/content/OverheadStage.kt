@@ -180,8 +180,21 @@ fun OverheadStage() {
                     j.optDouble("agent_pass_median_error_s").takeIf { !it.isNaN() }, j.optInt("pass_questions"), j.optDouble("guess_median_error_min").takeIf { !it.isNaN() }?.let { Math.round(it).toInt() }, j.optInt("guess_answered"),
                     j.optDouble("pass_finder_rise_median_s").takeIf { !it.isNaN() }, j.optInt("pass_finder_matched"))
             }.getOrNull()
+            var live = false
             AgentClient.fetchCatalogCsv()?.let { csv ->
                 val fresh = withContext(Dispatchers.Default) { runCatching { Catalog.parse(csv) }.getOrNull() }
+                if (fresh != null && fresh.sats.size > 1000) {
+                    state.catalog = fresh
+                    state.catalogStatus = "Live: " + fresh.sourceLine
+                    live = "snapshot" !in fresh.sourceLine
+                }
+            }
+            // The backend only had its snapshot (CelesTrak turned it away this cycle): fetch from the headset instead.
+            Log.i(TAG, "catalogue from backend: live=" + live)
+            if (!live) AgentClient.fetchCelestrakDirect(context.cacheDir)?.let { (csv, at) ->
+                Log.i(TAG, "celestrak direct: " + csv.length + " chars")
+                val iso = java.time.Instant.ofEpochMilli(at).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+                val fresh = withContext(Dispatchers.Default) { runCatching { Catalog.parseCelestrak(csv, "CelesTrak GP data, GROUP=active, fetched $iso by this headset") }.onFailure { Log.w(TAG, "celestrak parse", it) }.getOrNull() }
                 if (fresh != null && fresh.sats.size > 1000) {
                     state.catalog = fresh
                     state.catalogStatus = "Live: " + fresh.sourceLine

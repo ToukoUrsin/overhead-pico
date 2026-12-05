@@ -21,14 +21,14 @@ Built by Touko Ursin with AI agents (Claude).
    ```
    (`adb install overhead-v1.2.0.apk` works too.)
 4. The globe and panels appear in front of you. Tap "When can I see the ISS from here?" in the left panel. The answer, the agent's tool calls and the selected satellite appear in the panels; the next naked-eye pass is drawn on the sky around you, and an arrow above the globe says which way to turn to find it.
-5. Other things to try: "Show me every GPS satellite", "What is overhead right now?", "Fast-forward 90 minutes", the time pills (−1 h, Now, +1 h, ×60, ×600), tapping a pass in the right panel, "Replay pass", "Set north", and dragging the Earth to spin it. "On my table" asks for spatial-data permission and seats the globe on a detected table (on a headset; the emulator has no tables).
+5. Other things to try: "Show me every GPS satellite", "What is overhead right now?", "Fast-forward 90 minutes", the time pills (−1 h, Now, +1 h, ×60, ×600), tapping a pass in the right panel, "Replay pass", "Set north", and tapping a highlighted satellite on the globe. "On my table" asks for spatial-data permission and seats the globe on a detected table (on a headset; the emulator has no tables).
 
-The app needs internet for the agent and for a fresh catalogue. Without it, the globe still works from the catalogue snapshot bundled in the APK. The observer defaults to Helsinki; ask "Show me the sky over Tokyo" to move it. North is the direction you faced when the app started (the headset has no compass); face true north and tap "Set north" on the pass card to align the sky.
+The app needs internet for the agent and for a fresh catalogue. It takes the catalogue from the backend; when the backend only has its snapshot, the headset downloads CelesTrak's catalogue itself and keeps it for 2 hours. Without internet, the globe still works from the catalogue snapshot bundled in the APK. The "Checked on this headset" panel says how old the orbits are. The observer defaults to Helsinki; ask "Show me the sky over Tokyo" to move it. North is the direction you faced when the app started (the headset has no compass); face true north and tap "Set north" on the pass card to align the sky.
 
 ## How it is built
 
 - `android/`: the PICO app (Spatial SDK 6.3.4, Kotlin, Compose spatial panels).
-  - `orbit/`: SGP4 (Kotlin port of python-sgp4), sidereal time, pass finder, catalogue parser.
+  - `orbit/`: SGP4 (Kotlin port of python-sgp4), sidereal time, pass finder, catalogue parsers (the backend's CSV and CelesTrak's own CSV).
   - `scene/`: textured Earth, a point cloud of all satellites updated twice a second, orbit lines, the sky dome and pass arc.
   - `content/OverheadStage.kt` and `ui/Panels.kt`: the spatial layout, panels, gestures and the agent actions.
 - `backend/`: FastAPI service on Fly.io. It caches the CelesTrak GP catalogue (2 h, respecting CelesTrak's update cadence; a freshly restarted machine that CelesTrak turns away within the same cycle serves the bundled snapshot and fetches current elements for each satellite the agent works with before answering; `/api/health` says which), runs the agent loop with Skyfield and python-sgp4 tools, and serves the website. The LLM key stays on the server.
@@ -40,7 +40,7 @@ Android (JDK 17, Android SDK 35):
 ```
 cd android
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # Kotlin SGP4 vs python-sgp4 vectors; pass finder vs Skyfield passes
+./gradlew testDebugUnitTest      # Kotlin SGP4 vs python-sgp4 vectors; pass finder vs Skyfield passes; CelesTrak CSV parser
 ```
 `android/build.sh` installs the JDK and SDK on a bare Linux machine and runs the same tasks. `android/tools/prepare_assets.py` rebuilds the bundled catalogue, Earth texture and sound.
 
