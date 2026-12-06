@@ -28,7 +28,7 @@
   "error_codes_agree": 481,
   "error_codes_disagree": 0,
   "worst_case": "20413 t=1844070.0",
-  "mean_propagate_us_jvm": 1.3365526435733819
+  "mean_propagate_us_jvm": 1.124169325432999
  },
  "baseline_runs": [
   {
@@ -84,7 +84,7 @@
   "set_median_s": 0.017501413822174072,
   "set_max_s": 0.35952329635620117,
   "max_elevation_max_diff_deg": 0.014159696170423786,
-  "visibility_agree": 2828
+  "visibility_agree": 2384
  },
  "agent_within_60_s": 10,
  "guess_answered": 7,
@@ -99,5 +99,132 @@
   820,
   838,
   846
- ]
+ ],
+ "brightness_test_rows": 260,
+ "brightness_test_objects": 54,
+ "brightness_mae_mag": 0.507,
+ "brightness_flat_mae_mag": 1.399,
+ "eye_accuracy_new": 0.927,
+ "eye_accuracy_v1": 0.685,
+ "eye_accuracy_flat": 0.635,
+ "eye_false_visible_new": 7,
+ "eye_false_visible_v1": 82,
+ "brightness_report": {
+  "test_rows": 260,
+  "test_objects": 54,
+  "eye_limit": 5.5,
+  "measured_visible": 80,
+  "model": {
+   "mae": 0.507,
+   "median_abs": 0.368,
+   "bias": -0.046,
+   "within_1mag": 0.862,
+   "eye_accuracy": 0.927,
+   "eye_tp": 68,
+   "eye_fp": 7,
+   "eye_fn": 12,
+   "eye_tn": 173
+  },
+  "model_unseen": {
+   "mae": 0.726,
+   "median_abs": 0.414,
+   "bias": 0.141,
+   "within_1mag": 0.719,
+   "eye_accuracy": 0.95,
+   "eye_tp": 80,
+   "eye_fp": 13,
+   "eye_fn": 0,
+   "eye_tn": 167
+  },
+  "flat_oracle_m1000": 5.16,
+  "flat": {
+   "mae": 1.399,
+   "median_abs": 1.259,
+   "bias": -0.344,
+   "within_1mag": 0.473,
+   "eye_accuracy": 0.635,
+   "eye_tp": 54,
+   "eye_fp": 69,
+   "eye_fn": 26,
+   "eye_tn": 111
+  },
+  "v1": {
+   "eye_accuracy": 0.685,
+   "eye_fp": 82,
+   "eye_fn": 0,
+   "rule": "sunlit and range <= 2000 km"
+  },
+  "geometry_sunlit": 243,
+  "by_class": {
+   "constellation:globalstar": {
+    "n": 10,
+    "mae": 0.405
+   },
+   "constellation:hulianwang": {
+    "n": 50,
+    "mae": 0.321
+   },
+   "constellation:iridium": {
+    "n": 5,
+    "mae": 1.143
+   },
+   "constellation:kuiper": {
+    "n": 8,
+    "mae": 0.537
+   },
+   "constellation:oneweb": {
+    "n": 25,
+    "mae": 0.48
+   },
+   "constellation:qianfan": {
+    "n": 10,
+    "mae": 0.187
+   },
+   "constellation:starlink": {
+    "n": 27,
+    "mae": 0.785
+   },
+   "debris": {
+    "n": 5,
+    "mae": 0.433
+   },
+   "other_payload": {
+    "n": 25,
+    "mae": 0.994
+   },
+   "rocket_body": {
+    "n": 95,
+    "mae": 0.418
+   }
+  },
+  "bootstrap": {
+   "mae_gain_vs_flat": [
+    0.614,
+    1.178
+   ],
+   "eye_accuracy_gain_vs_v1": [
+    0.121,
+    0.371
+   ],
+   "eye_accuracy_gain_vs_flat": [
+    0.185,
+    0.405
+   ],
+   "unseen_mae_gain_vs_flat": [
+    0.374,
+    0.961
+   ],
+   "unseen_eye_accuracy_gain_vs_v1": [
+    0.157,
+    0.378
+   ],
+   "method": "95% interval, 2000 resamples of the test objects"
+  },
+  "tle_epochs": "CelesTrak GP current at run time; measurements 2026-11-26",
+  "source": "eval/data/MMT_SOURCES.md"
+ },
+ "eye_missed_new": 12,
+ "brightness_measured_visible": 80,
+ "brightness_mae_unseen_mag": 0.726,
+ "eye_accuracy_unseen": 0.95
 }

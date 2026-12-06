@@ -1,0 +1,21 @@
+"""Checks the search, observer, pass-visibility and closest fixes without the model: python3 fix_smoke.py"""
+import json, os
+os.environ["OVERHEAD_OFFLINE"] = "1"
+import app
+cat = app.catalog()
+def C(name, lat, lon, tz, iso="2026-12-07T09:00:00+00:00"):
+    return app.Ctx({"name": name, "lat": lat, "lon": lon, "tz": tz}, app.datetime.fromisoformat(iso), None)
+c = C("Helsinki", 60.17, 24.94, "Europe/Helsinki")
+for q in ["GOES-16", "STARLINK-1130", "starlink train", "Hubble", "ISS", "GEO-KOMPSAT 2A"]:
+    res, s = app.t_search_catalog(c, cat, query=q, limit=3)
+    print("SEARCH", q, "|", s, "|", res.get("match_note"))
+m = C("Madrid", 40.4165, -3.70256, "Europe/Madrid")
+res, s = app.t_search_catalog(m, cat, query="geostationary", limit=3); print("GEO", s, json.dumps(res["results"]))
+o = C("Oulu", 65.01, 25.47, "Europe/Helsinki")
+res, s = app.t_whats_overhead(o, cat, min_elevation_deg=0, limit=1); print("CLOSEST", json.dumps(res["closest"]), "| highest", json.dumps(res["highest"][:1]))
+for name, lat, lon, tz in [("Tokyo", 35.6895, 139.69171, "Asia/Tokyo"), ("Beijing", 39.9075, 116.39723, "Asia/Shanghai"), ("Seattle", 47.6062, -122.3321, "America/Los_Angeles")]:
+    x = C(name, lat, lon, tz, "2026-12-07T00:00:00+00:00")
+    for norad in [48274, 25544]:
+        res, s = app.t_next_passes(x, cat, norad, days=10, visible_only=True, limit=10)
+        print("PASSES", name, norad, s)
+        for p in res["passes"]: print("   ", p["aos_local"], p["max_elevation_deg"], p.get("estimated_magnitude_at_peak"), p.get("visible_from_local"), p.get("visible_until_local"), p.get("visible_highest_elevation_deg"))

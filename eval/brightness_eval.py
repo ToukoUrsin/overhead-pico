@@ -29,6 +29,7 @@ META = os.path.join(HERE, "data", "mmt_heldout_meta.csv")
 TLE = os.path.join(HERE, "data", "gp_heldout.json")
 MAG = os.path.join(HERE, "..", "android", "app", "src", "main", "assets", "mag.csv")
 OUT = os.path.join(HERE, "brightness_report.json")
+UNSEEN = os.path.join(HERE, "data", "mag_unseen.csv")
 EYE = 5.5          # naked-eye limit under a dark sky, as in the app
 V1_RANGE = 2000.0  # km, the submitted app's rule
 RE = 6378.137
@@ -87,6 +88,9 @@ def main():
     m1000 = {}; kind = {}
     for r in csv.DictReader(open(MAG)):
         m1000[int(r["norad"])] = float(r["m1000"]); kind[int(r["norad"])] = r["kind"]
+    unseen = {}
+    if os.path.exists(UNSEEN):
+        for r in csv.DictReader(open(UNSEEN)): unseen[int(r["norad"])] = float(r["m1000"])
     meta = {(r["norad"], r["utc_iso"]): r for r in csv.DictReader(open(META))}
     rows = list(csv.DictReader(open(TEST)))
     ids = sorted({int(r["norad"]) for r in rows})
@@ -108,7 +112,7 @@ def main():
         geo = 5 * math.log10(rng / 1000) - 2.5 * math.log10(phase_f(cosa))
         k = meta.get((r["norad"], r["utc_iso"]), {})
         pts.append(dict(norad=n, mag=float(r["mag"]), geo=geo, rng=rng, lit=sunlit(pos, s), cls=k.get("object_class", "?"),
-                        m1000=m1000.get(n, 8.0), kind=kind.get(n, "none")))
+                        m1000=m1000.get(n, 8.0), kind=kind.get(n, "none"), m1000u=unseen.get(n, m1000.get(n, 8.0))))
     # oracle constant: the single m1000 that best fits the test set (median minimises absolute error)
     flat = statistics.median(p["mag"] - p["geo"] for p in pts)
     def score(pred):
@@ -120,6 +124,7 @@ def main():
                     eye_accuracy=round((tp + tn) / len(pts), 3), eye_tp=tp, eye_fp=fp, eye_fn=fn, eye_tn=tn)
     model = score(lambda p: p["m1000"] + p["geo"])
     flat_s = score(lambda p: flat + p["geo"])
+    unseen_s = score(lambda p: p["m1000u"] + p["geo"]) if unseen else None
     v1 = [p["lit"] and p["rng"] <= V1_RANGE for p in pts]
     truth = [p["mag"] <= EYE for p in pts]
     v1_acc = sum(1 for a, b in zip(v1, truth) if a == b) / len(pts)
@@ -135,17 +140,20 @@ def main():
         acc_m = statistics.mean(1.0 if ((p["m1000"] + p["geo"] <= EYE) == (p["mag"] <= EYE)) else 0.0 for p in q)
         acc_v1 = statistics.mean(1.0 if ((p["lit"] and p["rng"] <= V1_RANGE) == (p["mag"] <= EYE)) else 0.0 for p in q)
         acc_f = statistics.mean(1.0 if ((flat + p["geo"] <= EYE) == (p["mag"] <= EYE)) else 0.0 for p in q)
-        return mae_f - mae_m, acc_m - acc_v1, acc_m - acc_f
+        mae_u = statistics.mean(abs(p["m1000u"] + p["geo"] - p["mag"]) for p in q)
+        acc_u = statistics.mean(1.0 if ((p["m1000u"] + p["geo"] <= EYE) == (p["mag"] <= EYE)) else 0.0 for p in q)
+        return mae_f - mae_m, acc_m - acc_v1, acc_m - acc_f, mae_f - mae_u, acc_u - acc_v1
     bs = [diffs([rnd.choice(objs) for _ in objs]) for _ in range(2000)]
     ci = lambda k: [round(sorted(b[k] for b in bs)[50], 3), round(sorted(b[k] for b in bs)[1949], 3)]
     bootstrap = {"mae_gain_vs_flat": ci(0), "eye_accuracy_gain_vs_v1": ci(1), "eye_accuracy_gain_vs_flat": ci(2),
+                 "unseen_mae_gain_vs_flat": ci(3), "unseen_eye_accuracy_gain_vs_v1": ci(4),
                  "method": "95% interval, 2000 resamples of the test objects"}
     by_cls = {}
     for c in sorted({p["cls"] for p in pts}):
         q = [p for p in pts if p["cls"] == c]
         by_cls[c] = dict(n=len(q), mae=round(statistics.mean(abs(p["m1000"] + p["geo"] - p["mag"]) for p in q), 3))
     rep = dict(test_rows=len(pts), test_objects=len({p["norad"] for p in pts}), eye_limit=EYE,
-               measured_visible=sum(truth), model=model, flat_oracle_m1000=round(flat, 2), flat=flat_s,
+               measured_visible=sum(truth), model=model, model_unseen=unseen_s, flat_oracle_m1000=round(flat, 2), flat=flat_s,
                v1=dict(eye_accuracy=round(v1_acc, 3), eye_fp=v1_fp, eye_fn=v1_fn, rule="sunlit and range <= 2000 km"),
                geometry_sunlit=sum(1 for p in pts if p["lit"]), by_class=by_cls, bootstrap=bootstrap,
                tle_epochs="CelesTrak GP current at run time; measurements 2026-11-26", source="eval/data/MMT_SOURCES.md")

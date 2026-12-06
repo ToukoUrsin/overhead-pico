@@ -25,11 +25,22 @@ STARLINK = [  # (launched before, m1000, kind)
     ("2023-02-27", 7.21 - 0.5, "SP"),  # Post-VisorSat: 0.5 mag brighter than VisorSat (2309.14152 s5.3)
     ("9999-12-31", 7.87, "SM"),        # Gen 2 Mini, on-station mitigated: 7.87 (2309.14152 s5.5)
 ]
+# Crewed stations, which the dev set does not cover:
+# ISS: MMT's own all-time median standard magnitude (5 tracks, latest 2017-12-13; satellite page 4123).
+# Tiangong core module: no published standard magnitude found. Favourable passes reach about -2 at about 400 km
+# (Space.com, 2026), which scales to about 0 at 1000 km; a rough value, marked LIT.
+STATIONS = {"25544": (-0.47, "MMTall"), "48274": (0.0, "LIT")}
 ONEWEB = (7.18 + 0.4, "OW")  # Mallama 2020: 7.18; dimmed 0.4 mag by 2026 (2604.13145)
 DEFAULT = {"PAY": 6.5, "R/B": 5.0, "DEB": 9.0, "UNK": 8.0}
 
 DEV = os.path.join(os.path.dirname(__file__), "data", "mmt_stdmag_dev.csv")
 MEASURED, CLASS = {}, {}
+# EXCLUDE_TEST=1: leave every held-out test object out of the dev set (measured values and class medians) and
+# write eval/data/mag_unseen.csv, to score the model on objects it has never measured.
+EXCL = set()
+if os.environ.get("EXCLUDE_TEST"):
+    EXCL = {r["norad"] for r in csv.DictReader(open(os.path.join(os.path.dirname(__file__), "data", "mmt_heldout.csv")))}
+    OUT = os.path.join(os.path.dirname(__file__), "data", "mag_unseen.csv")
 
 def klass(r):
     name, typ, launch = r["OBJECT_NAME"], r["OBJECT_TYPE"], r.get("LAUNCH_DATE") or ""
@@ -46,6 +57,7 @@ def load_dev(rows):
     per = {}
     for d in csv.DictReader(open(DEV)):
         if d.get("last_track_utc", "") >= "2026-11-26": continue  # never the test night
+        if d["norad"] in EXCL: continue
         try: m = float(d["stdmag_median"])
         except (ValueError, KeyError): continue
         MEASURED[d["norad"]] = m
@@ -55,9 +67,17 @@ def load_dev(rows):
 
 def m1000(r):
     if r["NORAD_CAT_ID"] in MEASURED: return MEASURED[r["NORAD_CAT_ID"]], "MMT"
+    if r["NORAD_CAT_ID"] in STATIONS: return STATIONS[r["NORAD_CAT_ID"]]
+    # CelesTrak lists some docked station modules as their own objects (ISS (UNITY), CSS (WENTIAN) ...) with the
+    # station's own orbit: they are the same lit structure in the sky, so they get the station's brightness.
+    if r["OBJECT_NAME"].startswith("ISS ("): return STATIONS["25544"]
+    if r["OBJECT_NAME"].startswith("CSS ("): return STATIONS["48274"]
     k = klass(r)
-    if k in CLASS: return CLASS[k], "C" + k
     name, typ, rcs, launch = r["OBJECT_NAME"], r["OBJECT_TYPE"], r.get("RCS") or "", r.get("LAUNCH_DATE") or ""
+    # Constellation classes are near-identical spacecraft: their dev-set median beats anything else we have.
+    # Generic classes (other payloads, rocket bodies, debris) span huge sizes, so an object's own radar
+    # cross-section, when the SATCAT has one, comes before the class median.
+    if k in CLASS and (k not in ("PAY", "RB", "DEB", "UNK") or not rcs.strip()): return CLASS[k], "C" + k
     if name.startswith("STARLINK"):
         for before, m, k in STARLINK:
             if launch < before:

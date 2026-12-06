@@ -210,7 +210,7 @@ def parse_local(ctx: Ctx, s):
         return ctx.t
 
 
-def look_all(cat: Catalog, ctx: Ctx, t):
+def look_all(cat: Catalog, ctx: Ctx, t, with_range=False):
     """Coarse az/el of every object (vectorised SGP4 + GMST rotation); refined with Skyfield later."""
     jd = np.array([t.whole]); fr = np.array([t.ut1_fraction])
     e, r, _ = cat.array.sgp4(jd, fr)
@@ -229,19 +229,52 @@ def look_all(cat: Catalog, ctx: Ctx, t):
     rng = np.sqrt(dx * dx + dy * dy + dz * dz)
     el = np.degrees(np.arcsin(np.clip(up / np.maximum(rng, 1e-9), -1, 1)))
     el[~ok] = -90
-    return el
+    return (el, rng) if with_range else el
 
 
 # ---------- tools ----------
 LOOSE_STOP = {"THE", "SPACE", "STATION", "SATELLITE", "SATELLITES", "MODULE", "CORE", "TELESCOPE", "OF"}
 
 
+def _norm(s):
+    return re.sub(r"[^A-Z0-9]", "", s.upper())
+
+def _name_hit(q, name):
+    """q inside name, ignoring spaces and dashes ("GOES-16" finds "GOES 16"); a query ending in a digit must not run
+    on into more digits ("STARLINK-1130" is not "STARLINK-11300")."""
+    qn, nn = _norm(q), _norm(name)
+    if not qn: return True
+    p = nn.find(qn)
+    while p >= 0:
+        end = p + len(qn)
+        if not (qn[-1].isdigit() and end < len(nn) and nn[end].isdigit()): return True
+        p = nn.find(qn, p + 1)
+    return False
+
 def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8):
     limit = max(1, min(int(limit or 8), 60))
     q = (query or "").strip()
-    idx, pref = [], None
+    idx, pref, res_note = [], None, None
     if q.isdigit() and int(q) in cat.by_norad:
         idx = [cat.by_norad[int(q)]]
+    elif re.search(r"\b(geostationary|geosynchronous|geo sats?|geo satellites?)\b", q.lower()):
+        # Geostationary: one turn per sidereal day, near-circular, hanging still over the equator.
+        geo = [k for k, row in enumerate(cat.rows) if 0.98 < float(row["MEAN_MOTION"]) < 1.02 and float(row.get("ECCENTRICITY") or 0) < 0.01
+               and float(row["INCLINATION"]) < 3.0]
+        el = look_all(cat, ctx, ctx.t)
+        idx = sorted((k for k in geo if el[k] > 0), key=lambda k: -el[k])
+        res_note = ("Geostationary satellites stay fixed in the sky, on an arc over the equator. These %d are above the horizon for %s, highest first; "
+                    "call get_state on the one you pick to give its exact elevation and compass direction. They are far too faint to see by eye (about 36,000 km away); "
+                    "say so." % (len(idx), ctx.name))
+    elif re.search(r"\b(train|newest|latest|just launched)\b", q.lower()) and "starlink" in q.lower():
+        # A "Starlink train" is the newest launch batch, still strung out in a line while it climbs.
+        sl = [i for i, row in enumerate(cat.rows) if row["OBJECT_NAME"].upper().startswith("STARLINK") and row.get("OBJECT_ID")]
+        newest = max((cat.rows[i]["OBJECT_ID"][:8] for i in sl), default="")
+        idx = [i for i in sl if cat.rows[i]["OBJECT_ID"].startswith(newest)]
+        pref = "STARLINK"
+        res_note = ("These are the Starlink satellites of the newest launch in the catalogue (international designator %s). "
+                    "A train is only bright and in a line for about a week after launch; check passes for one of them and "
+                    "say it is the newest batch." % newest)
     else:
         target = ALIASES.get(q.lower())
         pref = PREFIXES.get(q.lower()) or PREFIXES.get(q.lower().rstrip("s"))
@@ -251,14 +284,19 @@ def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8)
             if group and cat.groups[i] != group: continue
             if pref:
                 if n.startswith(pref) and (q.lower() != "glonass" or cat.groups[i] == "gnss"): idx.append(i)
-            elif not ql or (n == ql if target else ql in n): idx.append(i)
+            elif not ql or (n == ql if target else _name_hit(ql, n)): idx.append(i)
+        if idx and not target and not pref and q:
+            exact = [i for i in idx if _norm(cat.rows[i]["OBJECT_NAME"]) == _norm(q)]
+            if exact: idx = exact
+            else: res_note = "No satellite is named exactly '%s'; these names contain it. Say so if you answer for one of them." % q
         if not idx and q:  # loose match: every distinctive word of the query, or a known alias inside it
             words = [w for w in re.findall(r"[A-Z0-9-]+", q.upper()) if w not in LOOSE_STOP]
             alias = next((ALIASES[w.lower()] for w in words if w.lower() in ALIASES), None)
             for i, row in enumerate(cat.rows):
                 if group and cat.groups[i] != group: continue
                 n = row["OBJECT_NAME"].upper()
-                if (alias and n == alias.upper()) or (words and all(w in n for w in words)): idx.append(i)
+                if (alias and n == alias.upper()) or (words and all(_name_hit(w, n) for w in words)): idx.append(i)
+            if idx: res_note = "No satellite is named '%s'; these names contain its words. Say so if you answer for one of them." % q
     total = len(idx)
     out = []
     for i in idx[:limit]:
@@ -267,6 +305,7 @@ def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8)
                     "intl_des": row.get("OBJECT_ID", ""), "elements_age_h": round((ctx.t.tt - 69.184 / 86400 - jd_of(row["EPOCH"])) * 24, 1)})
     all_norads = [int(cat.rows[i]["NORAD_CAT_ID"]) for i in idx[:400]]
     res = {"total_matches": total, "results": out, "norads_first_400": all_norads if (group or pref) else None}
+    if res_note: res["match_note"] = res_note
     if total > len(out):
         res["note"] = ("%d satellites match; only the first %d are listed. Any pass or position you then give is for the satellite you picked, "
                        "not for the whole group: name it in your answer." % (total, len(out)))
@@ -363,18 +402,32 @@ def _detail(ctx, cat, i, p):
     sat = cat.sat(i); topo = sat - ctx.topos
     az = lambda tt: topo.at(tt).altaz()[1].degrees
     t = p["tca"]
-    sunlit = bool(sat.at(t).is_sunlit(eph))
-    sun_alt = (EARTH + ctx.topos).at(t).observe(SUN).apparent().altaz()[0].degrees
     rng = float(topo.at(t).altaz()[2].km)
-    lim = eye_limit(sun_alt)
-    lit_dark = bool(sunlit and lim is not None)
-    mag = None
-    if lit_dark:
-        mag = magnitude(cat.rows[i]["NORAD_CAT_ID"], sat.at(t).position.km, ctx.topos.at(t).position.km, EARTH.at(t).observe(SUN).position.km)
-    # Sunlit against a dark sky is not enough: the estimated magnitude must beat what the eye sees in that sky.
-    bright = bool(lit_dark and mag <= lim)
+    # Sample the whole pass, not only its peak: a satellite can be sunlit while it climbs and enter Earth's shadow
+    # before the top (or the reverse). Visible = at some moment above 10° (or near its peak, for a lower pass) it is
+    # sunlit in a dark enough sky and its estimated magnitude beats what the eye sees in that sky.
+    n = 25
+    tt = ts.tt_jd(np.linspace(p["aos"].tt, p["los"].tt, n))
+    alt = topo.at(tt).altaz()[0].degrees
+    geo = sat.at(tt)
+    lit = geo.is_sunlit(eph)
+    sun_alt = (EARTH + ctx.topos).at(tt).observe(SUN).apparent().altaz()[0].degrees
+    satp, obsp, sunp = geo.position.km, ctx.topos.at(tt).position.km, EARTH.at(tt).observe(SUN).position.km
+    floor = min(10.0, p["max_el"] - 2)
+    nid = cat.rows[i]["NORAD_CAT_ID"]
+    vis, dim = [], []
+    for k in range(n):
+        lim = eye_limit(sun_alt[k])
+        if alt[k] < floor or not lit[k] or lim is None: continue
+        m = magnitude(nid, satp[:, k], obsp[:, k], sunp[:, k])
+        (vis if m <= lim else dim).append((m, k))
+    bright = bool(vis)
+    mag = min(vis)[0] if vis else (min(dim)[0] if dim else None)
     p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng, peak_mag=mag,
-             visible=bright, too_far=lit_dark and not bright)
+             visible=bright, too_far=bool(dim) and not bright)
+    if vis:
+        ks = sorted(k for _, k in vis)
+        p.update(vis_from=tt[ks[0]], vis_to=tt[ks[-1]], vis_max_el=float(max(alt[k] for k in ks)))
     return p
 
 
@@ -412,6 +465,8 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
             **({"estimated_magnitude_at_peak": round(p["peak_mag"], 1)} if p.get("peak_mag") is not None else {}),
+            **({"visible_from_local": ctx.local(p["vis_from"]), "visible_until_local": ctx.local(p["vis_to"]),
+                "visible_highest_elevation_deg": round(p["vis_max_el"], 1)} if p.get("vis_from") is not None else {}),
             **({"too_faint_to_see": True} if p["too_far"] else {})} for p in ps]
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
@@ -453,9 +508,17 @@ def at_time(ctx, time: str = "", offset_minutes: float = 0):
 def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, time: str = "", offset_minutes: float = 0, group: str = ""):
     min_elevation_deg = 10.0 if min_elevation_deg is None else max(0.0, float(min_elevation_deg))
     t = at_time(ctx, time, offset_minutes)
-    el = look_all(cat, ctx, t)
+    el, rng = look_all(cat, ctx, t, with_range=True)
     if group in GROUPS:
         el = np.where(np.array([g == group for g in cat.groups]), el, -90.0)
+    closest = None
+    near = np.where(el >= min_elevation_deg)[0]
+    if len(near):
+        for i in near[np.argsort(rng[near])][:5]:  # refine the few nearest with Skyfield
+            alt, az, dist = (cat.sat(int(i)) - ctx.topos).at(t).altaz()
+            if alt.degrees >= min_elevation_deg and (closest is None or dist.km < closest["range_km"]):
+                closest = {"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "group": cat.groups[i],
+                           "elevation_deg": round(alt.degrees, 1), "direction": compass(az.degrees), "range_km": round(dist.km)}
     cand = np.where(el > min_elevation_deg - 2)[0]
     rows = []
     for i in cand[np.argsort(-el[cand])][:120]:
@@ -470,7 +533,8 @@ def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, t
     if ctx.client != "web" and top:  # mark the highest ones on the headset's globe so they can be tapped
         ctx.actions.append({"type": "highlight", "norads": [x["norad"] for x in top[:12]], "label": "Highest in your sky"})
     return {"time_local": ctx.local(t), "above_elevation_deg": min_elevation_deg, "count_by_group": dict(counts),
-            "total": int(sum(counts.values())), "highest": top}, \
+            "total": int(sum(counts.values())), "highest": top, "closest": closest,
+            "note": "highest = highest in the sky, not nearest; closest = shortest distance from the observer"}, \
         str(int(sum(counts.values()))) + " objects above " + ("%g" % min_elevation_deg) + "° elevation"
 
 
@@ -526,9 +590,30 @@ def t_set_time(ctx, cat, iso: str = "", offset_minutes: float = 0, rate: float =
 
 
 def t_set_observer(ctx, cat, place: str):
-    r = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": place, "count": 1, "language": "en"}, headers=UA, timeout=15)
-    hits = r.json().get("results") or []
-    if not hits: return {"error": "place not found"}, "no match for " + place
+    m = re.fullmatch(r"\s*([-+]?\d+(?:\.\d+)?)\s*°?\s*([NS])?\s*[, ]\s*([-+]?\d+(?:\.\d+)?)\s*°?\s*([EW])?\s*", place or "", re.I)
+    if m:  # coordinates: "60.2, 24.9" or "60.2N 24.9E"
+        lat = float(m.group(1)) * (-1 if (m.group(2) or "").upper() == "S" else 1)
+        lon = float(m.group(3)) * (-1 if (m.group(4) or "").upper() == "W" else 1)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180): return {"error": "coordinates out of range"}, "bad coordinates"
+        try:
+            tz = httpx.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "timezone": "auto"},
+                           headers=UA, timeout=15).json().get("timezone") or "UTC"
+        except Exception:
+            tz = "UTC"
+        label = "%.2f°%s, %.2f°%s" % (abs(lat), "S" if lat < 0 else "N", abs(lon), "W" if lon < 0 else "E")
+        ctx.name, ctx.lat, ctx.lon, ctx.tz, ctx.passes = label, lat, lon, tz, {}
+        ctx.actions.append({"type": "set_observer", "name": label, "lat": lat, "lon": lon, "tz": tz})
+        return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz}, "observer → " + label
+    # Open-Meteo matches a name only in the language asked for, so "Ciudad de México" needs es. Try the usual ones.
+    hits = []
+    for lang in ("en", "es", "fr", "de", "pt", "it"):
+        r = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": place, "count": 1, "language": lang}, headers=UA, timeout=15)
+        hits = r.json().get("results") or []
+        if hits: break
+    if not hits:
+        return {"error": "place not found: the geocoder has no match for '%s'. If the name is in another language or script, "
+                         "call set_observer again with its English name. Otherwise tell the user you could not find that place; "
+                         "never answer for the previous observer instead." % place}, "no match for " + place
     h = hits[0]
     ctx.name = h["name"] + (", " + h["country"] if h.get("country") else "")
     ctx.lat, ctx.lon, ctx.tz = float(h["latitude"]), float(h["longitude"]), h.get("timezone") or "UTC"
@@ -598,7 +683,10 @@ Rules:
 - Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory, and never say something can be seen unless a tool returned a pass for it.
 - Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
 - Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, and call no tools.
-- If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say so plainly before giving the next one. Always say the day of a pass when it is not today.
+- If the user asks for a pass "right over", "overhead" or "straight up", call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is.
+- If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass the same tool returned after it. Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
+- If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
+- If search_catalog returns a match_note, follow it.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
 - When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation.
 - If next_passes returns no passes, report its note (lower passes, or an orbit that never rises here) and the threshold it used.
@@ -606,11 +694,17 @@ Rules:
 - To show a group ("show me every GPS satellite"): call filter_groups with that one group, then whats_overhead with that group and min_elevation_deg=0, and say how many of them are above the horizon now and name the highest. Do not call highlight.
 - "What is overhead" uses whats_overhead with its default 10° unless the user names another elevation; say "above 10°".
 - For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
-- Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at the highest point beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
+- Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at its brightest visible moment beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - You cannot check passes for a whole constellation (Starlink, OneWeb, GPS). Say so, and name the one satellite you checked; for what is up now use whats_overhead with the group.
-- If a tool returns a warning, drift_note or too_faint_note, say it briefly. If next_passes shows the first N of M passes, never call the one you drew the only pass.
-- Answer in at most 60 words, plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
+- For a "Starlink train" (or the newest Starlinks), call search_catalog with query "starlink train" (never a plain "Starlink" search), then next_passes for the first result, and say it is the newest launch batch.
+- For geostationary satellites (dish pointing), call search_catalog with query "geostationary", then get_state on the first result, and give its elevation and compass direction.
+- "Closest" or "nearest" satellite: use the closest field of whats_overhead (min_elevation_deg=0), never the highest one.
+- "Brightest pass": among the visible passes next_passes returned, pick the lowest estimated magnitude. When a pass has visible_from_local, say it can be seen from then until visible_until_local.
+- When the user asks for several passes (a list, "next 3 days"), list each pass the tool returned with its day, rise time and peak elevation, not only the first.
+- If a tool returns a warning, drift_note or too_faint_note, say it briefly. If next_passes returns "shown" (the first N of M matching passes), say "the first N of M" and never present them as all of them or the one you drew as the only pass.
+- The catalogue is CelesTrak's active satellites: it holds almost no rocket bodies or debris. For a question about rocket bodies, debris or space junk, say the catalogue tracks active satellites only, so it cannot list them; do not say none are overhead.
+- Answer in at most 60 words (up to 90 for a list of passes), plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
 {client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local} ({utc}). Selected satellite: {selected}."""
 WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe, room or app clock here, and the drawn pass appears as a sky chart. Do not mention the globe, the room, highlighting, selecting or any view; for a request to show satellites, say how many there are and name a few; for a later time or a fast-forward, pass offset_minutes (or start for passes) instead of moving a clock.\n"
 

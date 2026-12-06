@@ -450,7 +450,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
 
     /** Draws [pass] across the room: azimuth measured from the direction the user faced at launch. */
     fun showSkyPass(cat: Catalog, pass: Pass?) {
-        if (pass == null) { sky.enabled = false; return }
+        if (pass == null) { sky.enabled = false; skyRoom.tcaAt = null; return }
         val sat = cat.byNorad(pass.norad) ?: return
         val pts = Passes.track(cat.recs[sat.index], state.observer, pass.aosJd, pass.losJd, 96)
         val p = FloatArray(96 * 3); val side = FloatArray(96 * 3)
@@ -468,6 +468,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         arc.update(p, side, n, if (skyRoom.room != null) 0.025f else 0.035f)
         sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw)); ceil.turn(yawQuat(northYaw))
         sky.enabled = true
+        skyRoom.tcaAt = null
         if (n > 0) {
             var top = 0
             for (i in pts.indices) if (pts[i].elDeg > pts[top].elDeg) top = i
@@ -477,6 +478,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
                     // On the room: hang the tag just in front of the arc, tilted to face the user.
                     val x = p[idx * 3] * 0.85f; val y = p[idx * 3 + 1] * 0.85f - 0.12f; val z = p[idx * 3 + 2] * 0.85f
                     e.place(Vector3(x, y, z)); e.turn(skyRoom.facing(x, y, z))
+                    if (k == 1) skyRoom.tcaAt = floatArrayOf(x, y, z)
                     continue
                 }
                 val x = p[idx * 3] * 0.96f; val y = p[idx * 3 + 1] + 0.30f; val z = p[idx * 3 + 2] * 0.96f

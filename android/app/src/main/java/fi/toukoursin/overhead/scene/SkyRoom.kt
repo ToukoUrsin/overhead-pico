@@ -93,6 +93,8 @@ class SkyRoom(private val context: Context, private val state: AppState, private
     @Volatile var gazeNorad = -1
     var capPanel: Entity? = null
     var satTag: Entity? = null
+    /** Where the pass's "Highest" tag hangs (sky-local), so the satellite tag can hide it instead of overlapping. */
+    var tcaAt: FloatArray? = null
 
     // Per-frame values (written on the propagation thread, read on main after it ends).
     private var cg = 1.0; private var sg = 0.0
@@ -195,6 +197,14 @@ class SkyRoom(private val context: Context, private val state: AppState, private
     var lastGazeCos = -1f
     fun satAt(g: FloatArray, maxDeg: Float = 8f): Int {
         var best = -1; var bc = cos(maxDeg * PI / 180).toFloat(); lastGazeCos = -1f
+        // The selected satellite wins when it is in the cone, so a module flying with it (ISS (ZVEZDA) next to
+        // ISS (ZARYA)) or a Starlink crossing its path never steals the tag during a pass.
+        selPos?.let { s ->
+            val vx = s[0] - g[0]; val vy = s[1] - g[1]; val vz = s[2] - g[2]
+            val l = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6f)
+            val c = (vx * g[3] + vy * g[4] + vz * g[5]) / l
+            if (c > bc) { lastGazeCos = c; return selNorad }
+        }
         for (i in 0 until poolN) {
             val vx = poolPos[i * 3] - g[0]; val vy = poolPos[i * 3 + 1] - g[1]; val vz = poolPos[i * 3 + 2] - g[2]
             val l = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6f)
@@ -347,6 +357,11 @@ class SkyRoom(private val context: Context, private val state: AppState, private
                 val x = sp[0] * 0.8f; val y = sp[1] * 0.8f - 0.16f; val z = sp[2] * 0.8f
                 e.place(Vector3(x, y, z)); e.turn(facing(x, y, z))
             }
+        }
+        val ta = tcaAt
+        state.tcaCovered = tp != null && ta != null && run {
+            val dx = tp[0] * 0.8f - ta[0]; val dy = tp[1] * 0.8f - 0.16f - ta[1]; val dz = tp[2] * 0.8f - ta[2]
+            dx * dx + dy * dy + dz * dz < 0.45f * 0.45f
         }
         state.selOnCeiling = sp != null; state.selVisible = selLit; state.selMag = selMag
         // Sky colour follows the Sun: night blue-black, twilight, daylight blue.

@@ -192,16 +192,18 @@ fun OverheadStage() {
         }
     }
 
-    // Test hook: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field.
+    // Test hooks: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field;
+    // `-a fi.toukoursin.overhead.REPLAY` replays the drawn pass like the "Replay pass" button.
     // Guarded by the DUMP permission, which only the adb shell holds, so other apps cannot send it.
     DisposableEffect(Unit) {
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
+                if (i.action == "fi.toukoursin.overhead.REPLAY") { state.skyPass?.let { showPass(it) }; return }
                 val q = i.getStringExtra("q")?.trim().orEmpty()
                 if (q.isNotEmpty()) { state.question = q; ask(q) }
             }
         }
-        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK"),
+        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK").apply { addAction("fi.toukoursin.overhead.REPLAY") },
             android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(rx) } }
     }
@@ -355,7 +357,7 @@ fun OverheadStage() {
                 if (n < 0 || n != satN) { satN = n; satSince = now }
                 sc.skyRoom.gazeNorad = n
                 state.gazeNorad = n.takeIf { it >= 0 && it != state.selected }
-                if (n >= 0 && now - satSince >= 1200 && state.selected != n) { state.selected = n; state.gazeNorad = null; Log.i(TAG, "ceiling gaze pick " + n) }
+                if (n >= 0 && now - satSince >= 1200 && state.selected != n && state.skyPass == null) { state.selected = n; state.gazeNorad = null; Log.i(TAG, "ceiling gaze pick " + n) }
             }
         }
     }
@@ -397,7 +399,7 @@ fun OverheadStage() {
                 if (sc != null) {
                     val on = state.skyPass != null
                     attachments.entity("guide")?.let { it.enabled = on && state.guide != null }
-                    for (id in listOf("pass", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on }
+                    for (id in listOf("pass", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on && !(id == "sky-tca" && state.tcaCovered) }
                     for (id in listOf("sky-N", "sky-E", "sky-S", "sky-W")) attachments.entity(id)?.let { it.enabled = on || state.roomReady }
                     attachments.entity("ceil-cap")?.let { it.enabled = state.roomReady }
                     attachments.entity("ceil-sat")?.let { it.enabled = state.roomReady && (state.selOnCeiling || state.gazeNorad != null) }

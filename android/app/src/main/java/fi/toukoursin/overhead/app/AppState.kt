@@ -86,6 +86,8 @@ class AppState {
     var ceilStars by mutableIntStateOf(0)
     var sunEl by mutableDoubleStateOf(0.0)
     var selOnCeiling by mutableStateOf(false)
+    /** The ceiling tag of the selected satellite sits on the pass's "Highest" tag, which then steps aside. */
+    var tcaCovered by mutableStateOf(false)
     var gazeNorad by mutableStateOf<Int?>(null)
     var gazeWall by mutableStateOf(0f)
     /** The selected satellite is sunlit, the sky is dark and it is close enough to see by eye. */

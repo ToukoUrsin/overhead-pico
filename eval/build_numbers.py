@@ -42,7 +42,11 @@ if os.path.exists(p("eval", "brightness_report.json")):
                  "brightness_mae_mag": b["model"]["mae"], "brightness_flat_mae_mag": b["flat"]["mae"],
                  "eye_accuracy_new": b["model"]["eye_accuracy"], "eye_accuracy_v1": b["v1"]["eye_accuracy"],
                  "eye_accuracy_flat": b["flat"]["eye_accuracy"], "eye_false_visible_new": b["model"]["eye_fp"],
-                 "eye_false_visible_v1": b["v1"]["eye_fp"], "brightness_report": b})
+                 "eye_false_visible_v1": b["v1"]["eye_fp"], "eye_missed_new": b["model"]["eye_fn"],
+                 "brightness_measured_visible": b["measured_visible"],
+                 "brightness_mae_unseen_mag": (b.get("model_unseen") or {}).get("mae"),
+                 "eye_accuracy_unseen": (b.get("model_unseen") or {}).get("eye_accuracy"),
+                 "brightness_report": b})
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))
 shutil.copy(p("numbers.json"), p("android", "app", "src", "main", "assets", "verified.json"))
