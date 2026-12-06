@@ -70,4 +70,26 @@ class AppState {
     var placement by mutableStateOf("Placed in front of you")
     /** Set by the "On my table" button: asks for spatial data and starts plane detection. */
     var wantTable by mutableStateOf(false)
+
+    /** Room scan (PICO plane detection): runs at launch; bump to scan again. */
+    var roomScan by mutableIntStateOf(1)
+    var roomStatus by mutableStateOf("Looking at your room…")
+    var roomSummary by mutableStateOf("")
+    /** The sky is drawn on a detected ceiling. */
+    var roomReady by mutableStateOf(false)
+    var onTable by mutableStateOf(false)
+    /** Waiting for the user to tap the wall that faces north. */
+    var northWall by mutableStateOf(false)
+    var northFrom by mutableStateOf("")
+    var ceilLit by mutableIntStateOf(0)
+    var ceilDim by mutableIntStateOf(0)
+    var ceilStars by mutableIntStateOf(0)
+    var sunEl by mutableDoubleStateOf(0.0)
+    var selOnCeiling by mutableStateOf(false)
+    var gazeNorad by mutableStateOf<Int?>(null)
+    var gazeWall by mutableStateOf(0f)
+    /** The selected satellite is sunlit, the sky is dark and it is close enough to see by eye. */
+    var selVisible by mutableStateOf(false)
+    /** Estimated apparent magnitude of the selected satellite now (NaN when not sunlit). */
+    var selMag by mutableDoubleStateOf(Double.NaN)
 }

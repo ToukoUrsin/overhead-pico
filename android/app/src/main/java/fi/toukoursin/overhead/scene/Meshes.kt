@@ -233,4 +233,83 @@ object Meshes {
             }
         }
     }
+/** A static flat polygon mesh from x,y,z triples and a triangle index list. */
+    fun polygon(name: String, pts: FloatArray, idx: IntArray): MeshResource {
+        val vCount = pts.size / 3
+        val iCount = idx.size
+        var mx = 0f
+        for (v in pts) mx = maxOf(mx, kotlin.math.abs(v))
+        val desc = RawMeshDescriptorBuilder().use { b ->
+            b.streamLayout(RawMeshStreamLayout(bufferSlot = 0, baseOffset = 0, stride = 12))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.POSITION, MeshVertexAttributeType.FLOAT3, false, 0, 0))
+                .streamLayout(RawMeshStreamLayout(bufferSlot = 1, baseOffset = 0, stride = 4))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.COLOR, MeshVertexAttributeType.UBYTE4, true, 0, 1))
+                .vertexCount(vCount).indexCount(iCount).indexType(MeshIndexSizeType.UNSIGNED_INT)
+                .boundingBox(BoundingBox(Vector3(0f, 0f, 0f), Vector3(mx + 1f, mx + 1f, mx + 1f)))
+                .addSubMesh(0, iCount, 0, name, PrimitiveType.TRIANGLES)
+                .build()
+        }
+        val raw = desc.use { RawMesh.create(it) }
+        whiteColors(raw, vCount)
+        raw.populateVertexBuffer(0) { buf -> buf.order(ByteOrder.nativeOrder()); for (k in pts.indices) buf.putFloat(k * 4, pts[k]); true }
+        raw.populateIndicesBuffer { buf -> buf.order(ByteOrder.nativeOrder()); for (k in idx.indices) buf.putInt(k * 4, idx[k]); true }
+        return raw.use { MeshResource.createWithRawMesh(it, name) }
+    }
+
+    /** Independent line segments drawn as thin quads that face the origin (the user's head). Dynamic. */
+    class Segments(val name: String, val maxSegs: Int) {
+        val mesh: MeshResource
+        private val verts = FloatArray(maxSegs * 12)
+
+        init {
+            val vCount = maxSegs * 4
+            val iCount = maxSegs * 6
+            val desc = RawMeshDescriptorBuilder().use { b ->
+                b.streamLayout(RawMeshStreamLayout(bufferSlot = 0, baseOffset = 0, stride = 12))
+                    .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.POSITION, MeshVertexAttributeType.FLOAT3, false, 0, 0))
+                    .streamLayout(RawMeshStreamLayout(bufferSlot = 1, baseOffset = 0, stride = 4))
+                    .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.COLOR, MeshVertexAttributeType.UBYTE4, true, 0, 1))
+                    .vertexCount(vCount).indexCount(iCount).indexType(MeshIndexSizeType.UNSIGNED_INT)
+                    .isDynamic(true)
+                    .boundingBox(BoundingBox(Vector3(0f, 0f, 0f), Vector3(12f, 12f, 12f)))
+                    .addSubMesh(0, iCount, 0, name, PrimitiveType.TRIANGLES)
+                    .build()
+            }
+            val raw = desc.use { RawMesh.create(it) }
+            whiteColors(raw, vCount)
+            raw.populateVertexBuffer(0) { buf -> buf.order(ByteOrder.nativeOrder()); for (k in 0 until vCount * 3) buf.putFloat(k * 4, 0f); true }
+            raw.populateIndicesBuffer { buf ->
+                buf.order(ByteOrder.nativeOrder())
+                var o = 0
+                for (s in 0 until maxSegs) { val a = s * 4; for (v in intArrayOf(a, a + 1, a + 2, a + 1, a + 3, a + 2)) { buf.putInt(o, v); o += 4 } }
+                true
+            }
+            mesh = raw.use { MeshResource.createWithRawMesh(it, name) }
+        }
+
+        /** [pts] holds 6 floats per segment; segments past [n] collapse to the origin. */
+        fun update(pts: FloatArray, n: Int, halfWidth: Float) {
+            val m = minOf(n, maxSegs)
+            java.util.Arrays.fill(verts, 0f)
+            for (s in 0 until m) {
+                val k = s * 6
+                val ax = pts[k]; val ay = pts[k + 1]; val az = pts[k + 2]; val bx = pts[k + 3]; val by = pts[k + 4]; val bz = pts[k + 5]
+                val dx = bx - ax; val dy = by - ay; val dz = bz - az
+                val mx = (ax + bx) / 2; val my = (ay + by) / 2; val mz = (az + bz) / 2
+                var sx = my * dz - mz * dy; var sy = mz * dx - mx * dz; var sz = mx * dy - my * dx
+                val l = kotlin.math.sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-6f)
+                sx = sx / l * halfWidth; sy = sy / l * halfWidth; sz = sz / l * halfWidth
+                val o = s * 12
+                verts[o] = ax + sx; verts[o + 1] = ay + sy; verts[o + 2] = az + sz
+                verts[o + 3] = ax - sx; verts[o + 4] = ay - sy; verts[o + 5] = az - sz
+                verts[o + 6] = bx + sx; verts[o + 7] = by + sy; verts[o + 8] = bz + sz
+                verts[o + 9] = bx - sx; verts[o + 10] = by - sy; verts[o + 11] = bz - sz
+            }
+            mesh.updateRawMeshVertexBuffer(0) { buf ->
+                buf.order(ByteOrder.nativeOrder())
+                buf.asFloatBuffer().put(verts, 0, maxSegs * 12)
+                true
+            }
+        }
+    }
 }

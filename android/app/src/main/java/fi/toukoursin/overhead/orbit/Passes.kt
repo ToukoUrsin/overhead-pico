@@ -4,13 +4,15 @@ package fi.toukoursin.overhead.orbit
 class Pass(
     val norad: Int, val aosJd: Double, val tcaJd: Double, val losJd: Double,
     val maxElDeg: Double, val aosAzDeg: Double, val tcaAzDeg: Double, val losAzDeg: Double,
-    /** Satellite sunlit while the observer's sky is dark (Sun below -6 deg) at culmination, and close enough to see. */
+    /** Satellite sunlit while the observer's sky is dark (Sun below -6 deg) at culmination, and bright enough to see. */
     val visible: Boolean,
     /** Distance from the observer at culmination. */
     val peakRangeKm: Double = 0.0,
+    /** Estimated apparent magnitude at culmination (see [Brightness]); NaN when not sunlit. */
+    val peakMag: Double = Double.NaN,
 ) {
     val sunlitInDarkSky get() = visible || tooFar
-    /** Sunlit in a dark sky but too far away to see without a telescope (MEO/GEO/HEO). */
+    /** Sunlit in a dark sky but estimated too faint to see without a telescope. */
     var tooFar: Boolean = false
 }
 
@@ -58,11 +60,20 @@ object Passes {
                 if (maxEl >= minMaxEl) {
                     val st = Sgp4.propagateJd(rec, tca)
                     val sun = Astro.sunDir(tca)
-                    val lit = st != null && Astro.sunlit(st.rx, st.ry, st.rz, sun) && Astro.sunElevation(obs, tca) < -6.0
+                    val lim = Brightness.limit(Astro.sunElevation(obs, tca))
+                    val lit = st != null && lim != null && Astro.sunlit(st.rx, st.ry, st.rz, sun)
                     val range = lt?.rangeKm ?: 0.0
+                    var mag = Double.NaN
+                    if (lit && st != null) {
+                        val g = Sgp4.gstime(tca); val se = DoubleArray(3); val sn = DoubleArray(3)
+                        Astro.temeToEcef(st.rx, st.ry, st.rz, g, se); Astro.temeToEcef(sun[0], sun[1], sun[2], g, sn)
+                        val o = obs.ecef
+                        mag = Brightness.apparent(rec.noradId, se[0], se[1], se[2], o[0], o[1], o[2], sn)
+                    }
+                    val bright = lit && lim != null && mag <= lim
                     out.add(Pass(rec.noradId, aos, tca, los, maxEl, lookAt(rec, obs, aos)?.azDeg ?: 0.0,
-                        lt?.azDeg ?: 0.0, lookAt(rec, obs, los)?.azDeg ?: 0.0, lit && range <= NAKED_EYE_MAX_RANGE_KM, range)
-                        .also { it.tooFar = lit && range > NAKED_EYE_MAX_RANGE_KM })
+                        lt?.azDeg ?: 0.0, lookAt(rec, obs, los)?.azDeg ?: 0.0, bright, range, mag)
+                        .also { it.tooFar = lit && !bright })
                 }
                 t = u; prev = el(rec, obs, t)
                 continue

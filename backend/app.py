@@ -326,20 +326,55 @@ def _all_passes(ctx, cat, i, t0, days):
     return out
 
 
-NAKED_EYE_MAX_RANGE_KM = 2000
+def _load_m1000():
+    """Standard magnitude (1000 km, 90 deg phase) per NORAD id: the same table the headset app ships (eval/make_magnitudes.py)."""
+    out = {}
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "mag.csv")) as f:
+            next(f)
+            for line in f:
+                a = line.split(",")
+                if len(a) >= 2: out[int(a[0])] = float(a[1])
+    except OSError:
+        pass
+    return out
+
+
+M1000 = _load_m1000()
+
+
+def magnitude(norad, sat_km, obs_km, sun_km):
+    """Apparent magnitude of a diffuse sphere: m1000 + 5 log10(range/1000) - 2.5 log10(F(phase)), as on the headset."""
+    so = obs_km - sat_km; ss = sun_km - sat_km
+    rng = float(np.linalg.norm(so))
+    cosa = float(np.dot(so, ss) / (rng * np.linalg.norm(ss)))
+    a = math.acos(max(-1.0, min(1.0, cosa)))
+    f = max(1e-4, (math.pi - a) * math.cos(a) + math.sin(a))
+    return M1000.get(int(norad), 8.0) + 5 * math.log10(rng / 1000) - 2.5 * math.log10(f)
+
+
+def eye_limit(sun_alt):
+    """Faintest magnitude the naked eye picks out: 5.5 in a dark sky, 4.0 in nautical twilight, none before."""
+    return 5.5 if sun_alt < -12 else 4.0 if sun_alt < -6 else None
 
 
 def _detail(ctx, cat, i, p):
     if "visible" in p: return p
     sat = cat.sat(i); topo = sat - ctx.topos
     az = lambda tt: topo.at(tt).altaz()[1].degrees
-    sunlit = bool(sat.at(p["tca"]).is_sunlit(eph))
-    sun_alt = (EARTH + ctx.topos).at(p["tca"]).observe(SUN).apparent().altaz()[0].degrees
-    rng = float(topo.at(p["tca"]).altaz()[2].km)
-    lit_dark = bool(sunlit and sun_alt < -6)
-    # Sunlit against a dark sky is not enough: beyond ~2,000 km (MEO, GEO, HEO) a satellite is far too faint for the naked eye.
-    p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng,
-             visible=lit_dark and rng <= NAKED_EYE_MAX_RANGE_KM, too_far=lit_dark and rng > NAKED_EYE_MAX_RANGE_KM)
+    t = p["tca"]
+    sunlit = bool(sat.at(t).is_sunlit(eph))
+    sun_alt = (EARTH + ctx.topos).at(t).observe(SUN).apparent().altaz()[0].degrees
+    rng = float(topo.at(t).altaz()[2].km)
+    lim = eye_limit(sun_alt)
+    lit_dark = bool(sunlit and lim is not None)
+    mag = None
+    if lit_dark:
+        mag = magnitude(cat.rows[i]["NORAD_CAT_ID"], sat.at(t).position.km, ctx.topos.at(t).position.km, EARTH.at(t).observe(SUN).position.km)
+    # Sunlit against a dark sky is not enough: the estimated magnitude must beat what the eye sees in that sky.
+    bright = bool(lit_dark and mag <= lim)
+    p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng, peak_mag=mag,
+             visible=bright, too_far=lit_dark and not bright)
     return p
 
 
@@ -376,7 +411,8 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
-            **({"too_far_to_see": True} if p["too_far"] else {})} for p in ps]
+            **({"estimated_magnitude_at_peak": round(p["peak_mag"], 1)} if p.get("peak_mag") is not None else {}),
+            **({"too_faint_to_see": True} if p["too_far"] else {})} for p in ps]
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
     allp = _all_passes(ctx, cat, i, t0, days)
@@ -390,7 +426,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         age_d = ps[0]["tca"].tt - 69.184 / 86400 - jd_of(row["EPOCH"])
         if age_d > 3: out["drift_note"] = "The orbit elements are %.0f days old at the first pass; its times may shift by seconds to minutes as new elements arrive." % age_d
     if any(p["too_far"] for p in _passes(ctx, cat, i, t0, days, thr, 3)):
-        out["too_far_note"] = "%s is sunlit in a dark sky on some passes but more than %d km away: too faint to see without a telescope." % (name, NAKED_EYE_MAX_RANGE_KM)
+        out["too_faint_note"] = "%s is sunlit in a dark sky on some passes but its estimated brightness is too faint to see without a telescope." % name
     if not res:
         low = [p for p in allp if p["max_el"] < thr]
         if low and visible_only:
@@ -436,6 +472,37 @@ def t_whats_overhead(ctx, cat, min_elevation_deg: float = 10, limit: int = 12, t
     return {"time_local": ctx.local(t), "above_elevation_deg": min_elevation_deg, "count_by_group": dict(counts),
             "total": int(sum(counts.values())), "highest": top}, \
         str(int(sum(counts.values()))) + " objects above " + ("%g" % min_elevation_deg) + "° elevation"
+
+
+def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, time: str = "", offset_minutes: float = 0):
+    """Objects above the observer that the naked eye could pick out: sunlit, sky dark enough, estimated magnitude under the limit."""
+    min_elevation_deg = 10.0 if min_elevation_deg is None else max(0.0, float(min_elevation_deg))
+    t = at_time(ctx, time, offset_minutes)
+    sun_alt = (EARTH + ctx.topos).at(t).observe(SUN).apparent().altaz()[0].degrees
+    lim = eye_limit(sun_alt)
+    if lim is None:
+        return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "visible": [],
+                "note": "The sky is too bright: no satellite can be seen by eye until the Sun is 6° below the horizon."}, "sky too bright"
+    el = look_all(cat, ctx, t)
+    obs = ctx.topos.at(t).position.km; sun = EARTH.at(t).observe(SUN).position.km
+    rows, lit = [], 0
+    for i in np.where(el >= min_elevation_deg - 1)[0]:
+        sat = cat.sat(int(i)); g = sat.at(t)
+        if not g.is_sunlit(eph): continue
+        alt, az, dist = (sat - ctx.topos).at(t).altaz()
+        if alt.degrees < min_elevation_deg: continue
+        lit += 1
+        m = magnitude(cat.rows[i]["NORAD_CAT_ID"], g.position.km, obs, sun)
+        if m <= lim: rows.append((m, alt.degrees, az.degrees, dist.km, int(i)))
+    rows.sort()
+    top = [{"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "estimated_magnitude": round(m, 1),
+            "elevation_deg": round(a, 1), "direction": compass(z), "range_km": round(d)} for m, a, z, d, i in rows[:max(1, min(int(limit or 8), 20))]]
+    if ctx.client != "web" and top:
+        ctx.actions.append({"type": "highlight", "norads": [x["norad"] for x in top], "label": "Bright enough to see now"})
+    return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "eye_limit_magnitude": lim,
+            "sunlit_above_elevation": lit, "visible_count": len(rows), "brightest": top,
+            "method": "estimated magnitude from published photometry or radar size, range and phase; not a measurement"}, \
+        str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
 
 
 def t_highlight(ctx, cat, norads: list, label: str = ""):
@@ -491,7 +558,8 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
              "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
              "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"])}
-    if p["too_far"]: drawn["too_far_to_see"] = True
+    if p.get("peak_mag") is not None: drawn["estimated_magnitude_at_peak"] = round(p["peak_mag"], 1)
+    if p["too_far"]: drawn["too_faint_to_see"] = True
     return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
             "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass" + (" across the room" if ctx.client != "web" else " on the sky chart")
 
@@ -508,6 +576,9 @@ TOOLS = {
     "whats_overhead": (t_whats_overhead, "Every catalogued object above an elevation over the observer right now (or at a time): counts by group and the highest ones.",
         {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}, "group": {"type": "string", "enum": [""] + GROUPS, "description": "only this group"},
          "offset_minutes": {"type": "number", "description": "minutes after the app clock (fast-forward, 'in 90 minutes')"}, "time": {"type": "string", "description": "ISO local time of the observer without offset; prefer offset_minutes for relative times"}}, []),
+    "brightest_now": (t_brightest_now, "The satellites bright enough to see by eye right now (or at a time) over the observer, brightest first, with estimated magnitudes. Use for 'what can I see now', 'brightest satellite', 'is anything visible'.",
+        {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"},
+         "offset_minutes": {"type": "number", "description": "minutes after the app clock"}, "time": {"type": "string", "description": "ISO local time of the observer without offset"}}, []),
     "highlight": (t_highlight, "Mark up to 40 satellites on the globe in the headset with a label.",
         {"norads": {"type": "array", "items": {"type": "integer"}}, "label": {"type": "string"}}, ["norads"]),
     "filter_groups": (t_filter_groups, "Show only these constellations on the globe (empty list = all). gps = only the US GPS satellites; gnss = Galileo, GLONASS, BeiDou and QZSS.",
@@ -535,9 +606,10 @@ Rules:
 - To show a group ("show me every GPS satellite"): call filter_groups with that one group, then whats_overhead with that group and min_elevation_deg=0, and say how many of them are above the horizon now and name the highest. Do not call highlight.
 - "What is overhead" uses whats_overhead with its default 10° unless the user names another elevation; say "above 10°".
 - For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
-- Naked-eye visible means sunlit against a dark sky and within 2,000 km. If a pass has too_far_to_see, say the satellite is too faint to see without a telescope; never call it visible.
+- Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at the highest point beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
+- For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - You cannot check passes for a whole constellation (Starlink, OneWeb, GPS). Say so, and name the one satellite you checked; for what is up now use whats_overhead with the group.
-- If a tool returns a warning, drift_note or too_far_note, say it briefly. If next_passes shows the first N of M passes, never call the one you drew the only pass.
+- If a tool returns a warning, drift_note or too_faint_note, say it briefly. If next_passes shows the first N of M passes, never call the one you drew the only pass.
 - Answer in at most 60 words, plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
 {client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local} ({utc}). Selected satellite: {selected}."""
 WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe, room or app clock here, and the drawn pass appears as a sky chart. Do not mention the globe, the room, highlighting, selecting or any view; for a request to show satellites, say how many there are and name a few; for a later time or a fast-forward, pass offset_minutes (or start for passes) instead of moving a clock.\n"

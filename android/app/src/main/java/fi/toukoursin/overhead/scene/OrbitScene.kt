@@ -26,6 +26,7 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import fi.toukoursin.overhead.app.AppState
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import fi.toukoursin.overhead.app.LiveSat
 import fi.toukoursin.overhead.orbit.Astro
 import fi.toukoursin.overhead.orbit.Catalog
@@ -84,8 +85,20 @@ class OrbitScene(private val context: Context, private val state: AppState) {
     private val head = Entity().apply {
         components[AnchorComponent::class.java] = AnchorComponent(AnchorTarget.createCameraTarget(), AnchorComponent.TrackingMode.ONCE)
     }
+    /** Live head pose (a camera anchor's transform cannot be read back). */
+    private val hmd = HMDTrackingProvider()
+    private var hmdOn = false
+    private var lastGaze: FloatArray? = null
     /** Holds the globe and its panels; sits on the table or in front of the user and faces them. */
     val deck = Entity().apply { setName("deck") }
+    /** Holds the panels; stays in front of the user at reading height while the globe moves to a table. */
+    val console = Entity().apply { setName("console") }
+    /** Sky frame for the ceiling: centred on the head, turned so -Z is north. */
+    val ceil = Entity().apply { setName("ceil") }
+    lateinit var skyRoom: SkyRoom
+    /** N, E, S, W tags; placed on the walls once the room is known. */
+    var compassLabels: List<Entity?> = emptyList()
+    private val groupNorad = HashMap<SatGroup, IntArray>()
     /** User-controlled yaw of the globe. */
     val spin = Entity()
     /** Inertial (TEME) frame, scaled so one unit is one Earth radius. */
@@ -126,6 +139,11 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         root.addChild(deck)
         root.addChild(sky)
         root.addChild(skyUi)
+        root.addChild(console)
+        root.addChild(ceil)
+        skyRoom = SkyRoom(context, state, this)
+        skyRoom.build()
+        root.addChild(skyRoom.worldRoot)
         deck.addChild(spin)
         spin.addChild(earthSys)
         earthSys.scaleTo(GLOBE_RADIUS_M)
@@ -197,11 +215,12 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         )
         state.catalog?.let { cat ->
             for (e in cloudEntities.values) e.destroy(true)
-            cloudEntities.clear(); clouds.clear(); groupIndex.clear(); groupPos.clear()
+            cloudEntities.clear(); clouds.clear(); groupIndex.clear(); groupPos.clear(); groupNorad.clear()
             for (g in SatGroup.entries) {
                 val idx = cat.sats.filter { it.group == g }.map { it.index }.toIntArray()
                 if (idx.isEmpty()) continue
                 groupIndex[g] = idx
+                groupNorad[g] = cat.sats.filter { it.group == g }.map { it.norad }.toIntArray()
                 groupPos[g] = FloatArray(idx.size * 3)
                 val cloud = Meshes.DynamicCloud("sats-" + g.name, idx.size, if (g == SatGroup.STATION) 0.022f else 0.009f)
                 clouds[g] = cloud
@@ -244,8 +263,11 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val n = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-3f)
         deck.place(Vector3(p.x + fx / n * dist, p.y - 0.14f, p.z + fz / n * dist))
         deck.turn(yawQuat(headYaw))
+        console.place(Vector3(p.x + fx / n * 1.2f, p.y - 0.10f, p.z + fz / n * 1.2f))
+        console.turn(yawQuat(headYaw))
         northYaw = headYaw
-        sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z))
+        sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z)); ceil.place(Vector3(p.x, p.y, p.z))
+        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw)); ceil.turn(yawQuat(northYaw))
         placed = true
         return true
     }
@@ -254,21 +276,70 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         // Stage origin is on the floor under the user; assume standing/seated eye height ~1.6 m.
         headPos = Vector3(0f, 1.6f, 0f); headYaw = 0f
         deck.place(Vector3(0f, 1.46f, -1.0f)); deck.turn(yawQuat(0f))
+        console.place(Vector3(0f, 1.46f, -1.0f)); console.turn(yawQuat(0f))
         Log.i(TAG, "place default")
-        sky.place(headPos); skyUi.place(headPos)
+        sky.place(headPos); skyUi.place(headPos); ceil.place(headPos)
         placed = true
     }
 
     /** "Set north": the direction the user faces now becomes north for the sky dome, centred on the head. */
     fun setNorthHere(): Boolean {
-        val p = root.convertPositionFrom(Vector3(0f, 0f, 0f), head)
-        val f = root.convertPositionFrom(Vector3(0f, 0f, -1f), head)
+        val g = lastGaze
+        val p = if (g != null) Vector3(g[0], g[1], g[2]) else root.convertPositionFrom(Vector3(0f, 0f, 0f), head)
+        val f = if (g != null) Vector3(g[0] + g[3], g[1] + g[4], g[2] + g[5]) else root.convertPositionFrom(Vector3(0f, 0f, -1f), head)
         val fx = f.x - p.x; val fz = f.z - p.z
         if (fx * fx + fz * fz < 1e-6f) return false
-        northYaw = atan2(-fx, -fz)
-        sky.place(Vector3(p.x, p.y, p.z)); skyUi.place(Vector3(p.x, p.y, p.z))
-        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw))
+        setNorthYaw(atan2(-fx, -fz))
         return true
+    }
+
+    /** Where the head points: origin and unit direction in the root frame (the last good reading), or null before tracking. */
+    fun gaze(): FloatArray? {
+        if (!placed) return null
+        if (!hmdOn) { hmdOn = true; Log.i(TAG, "hmd tracking " + runCatching { hmd.start() }.getOrElse { it.toString() }) }
+        val pose = runCatching { hmd.latestData?.hmdPose }.getOrNull() ?: return lastGaze
+        val w = pose.position
+        if (w.x == 0f && w.y == 0f && w.z == 0f) return lastGaze
+        val fw = pose.rotation.rotateVector(Vector3(0f, 0f, -1f))
+        val p = root.convertPositionFrom(w, null)
+        val f = root.convertPositionFrom(Vector3(w.x + fw.x, w.y + fw.y, w.z + fw.z), null)
+        val dx = f.x - p.x; val dy = f.y - p.y; val dz = f.z - p.z
+        val l = sqrt(dx * dx + dy * dy + dz * dz)
+        if (l > 1e-6f) lastGaze = floatArrayOf(p.x, p.y, p.z, dx / l, dy / l, dz / l)
+        return lastGaze
+    }
+
+    /** Turns the whole sky (dome, ceiling, labels) so that azimuth 0 points along [yaw]. */
+    fun setNorthYaw(yaw: Float) {
+        northYaw = yaw
+        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw)); ceil.turn(yawQuat(northYaw))
+        skyRoom.syncFrame()
+        layoutRoomSky()
+    }
+
+    /** Takes a new view of the room from PICO scene understanding: sky on the ceiling, globe on the table. */
+    fun applyRoom(r: Room): Boolean {
+        skyRoom.setRoom(r)
+        layoutRoomSky()
+        val f = root.convertPositionFrom(Vector3(0f, 0f, 0f), console)
+        val t = r.bestTable(headPos, f.x, f.z) ?: return false
+        seatOnTable(t.c[0], t.c[1], t.c[2])
+        return true
+    }
+
+    /** Horizon ring and compass tags on the walls at eye level (or on the dome when there is no room). */
+    fun layoutRoomSky() {
+        skyRoom.syncFrame()
+        val ring = FloatArray(96 * 3)
+        for (i in 0 until 96) skyPoint(360.0 * i / 96, 0.0, ring, i * 3)
+        horizon.update(ring, 96)
+        val tmp = FloatArray(3)
+        for ((k, e) in compassLabels.withIndex()) {
+            e ?: continue
+            skyPoint(90.0 * k, 6.0, tmp, 0)
+            val x = tmp[0] * 0.95f; val y = tmp[1]; val z = tmp[2] * 0.95f
+            e.place(Vector3(x, y, z)); e.turn(yawQuat(atan2(-x, -z)))
+        }
     }
 
     /** Seat the globe on a detected table top (y = table height). */
@@ -290,16 +361,22 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val t0 = System.nanoTime()
         var drawn = 0
         val counts = HashMap<SatGroup, Int>()
+        val sr = skyRoom.takeIf { it.hasCeiling }
+        val selected = state.selected
+        val obsNow = state.observer
         withContext(Dispatchers.Default) {
+            sr?.begin(jd, obsNow, selected)
             for ((g, idx) in groupIndex) {
                 val pos = groupPos.getValue(g)
                 var n = 0
+                val nor = groupNorad[g]
                 if (g in groups) {
-                    for (i in idx) {
+                    for ((k, i) in idx.withIndex()) {
                         val rec = cat.recs[i]
                         val st = Sgp4.propagate(rec, (jd - rec.epochJd) * 1440.0) ?: continue
                         toScene(st.rx, st.ry, st.rz, pos, n * 3)
                         n++
+                        if (sr != null && nor != null) sr.sat(nor[k], st.rx, st.ry, st.rz)
                     }
                 }
                 counts[g] = n
@@ -311,6 +388,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         for ((g, cloud) in clouds) { cloud.scale = boost; cloud.update(groupPos.getValue(g), counts[g] ?: 0) }
         state.propagateMs = ms
         state.drawnCount = drawn
+        sr?.end()
 
         val gmst = Sgp4.gstime(jd)
         earth.turn(yawQuat(gmst.toFloat()))
@@ -387,25 +465,37 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             sx /= l; sy /= l; sz /= l
             side[i * 3] = sx; side[i * 3 + 1] = sy; side[i * 3 + 2] = sz
         }
-        arc.update(p, side, n, 0.035f)
-        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw))
+        arc.update(p, side, n, if (skyRoom.room != null) 0.025f else 0.035f)
+        sky.turn(yawQuat(northYaw)); skyUi.turn(yawQuat(northYaw)); ceil.turn(yawQuat(northYaw))
         sky.enabled = true
         if (n > 0) {
             var top = 0
             for (i in pts.indices) if (pts[i].elDeg > pts[top].elDeg) top = i
             for ((k, idx) in listOf(0, top, n - 1).withIndex()) {
                 val e = passLabels.getOrNull(k) ?: continue
+                if (skyRoom.room != null) {
+                    // On the room: hang the tag just in front of the arc, tilted to face the user.
+                    val x = p[idx * 3] * 0.85f; val y = p[idx * 3 + 1] * 0.85f - 0.12f; val z = p[idx * 3 + 2] * 0.85f
+                    e.place(Vector3(x, y, z)); e.turn(skyRoom.facing(x, y, z))
+                    continue
+                }
                 val x = p[idx * 3] * 0.96f; val y = p[idx * 3 + 1] + 0.30f; val z = p[idx * 3 + 2] * 0.96f
                 e.place(Vector3(x, y, z)); e.turn(yawQuat(atan2(-x, -z)))
             }
             passPanel?.let { e ->
                 val a = pts[top].azDeg * PI / 180
-                val r = 1.5f
+                // In a room, keep the card well inside the wall the pass crosses.
+                val wall = if (skyRoom.room != null) { skyRoom.syncFrame(); skyRoom.castLocal(sin(a).toFloat(), 0f, (-cos(a)).toFloat(), false) } else -1f
+                val r = if (wall > 0) (wall - 0.45f).coerceIn(0.8f, 1.5f) else 1.5f
                 val x = (r * sin(a)).toFloat(); val z = (-r * cos(a)).toFloat()
-                e.place(Vector3(x, -0.05f, z)); e.turn(yawQuat(atan2(-x, -z)))
+                e.place(Vector3(x, if (skyRoom.room != null) -0.38f else -0.05f, z)); e.turn(yawQuat(atan2(-x, -z)))
             }
         }
-        if (n > 0) passMarker.place(Vector3(p[0], p[1], p[2]))
+        if (n > 0) {
+            var top = 0
+            for (i in pts.indices) if (pts[i].elDeg > pts[top].elDeg) top = i
+            passMarker.place(Vector3(p[top * 3], p[top * 3 + 1], p[top * 3 + 2]))
+        }
     }
 
     /** Bearing of a sky azimuth relative to the way the user faced the globe, degrees, positive = to the left. */
@@ -418,28 +508,48 @@ class OrbitScene(private val context: Context, private val state: AppState) {
 
     fun skyPoint(azDeg: Double, elDeg: Double, out: FloatArray, o: Int) {
         val az = azDeg * PI / 180; val el = elDeg * PI / 180
+        if (skyRoom.room != null) {
+            // On the room: where this direction from the head meets the ceiling or a wall.
+            val lx = (cos(el) * sin(az)).toFloat(); val ly = sin(el).toFloat(); val lz = (-cos(el) * cos(az)).toFloat()
+            var t = skyRoom.castLocal(lx, ly, lz, false)
+            if (t < 0) t = SKY_RADIUS_M
+            val k = t * 0.97f
+            out[o] = lx * k; out[o + 1] = ly * k; out[o + 2] = lz * k
+            return
+        }
         out[o] = (SKY_RADIUS_M * cos(el) * sin(az)).toFloat()
         out[o + 1] = (SKY_RADIUS_M * sin(el)).toFloat() - 0.25f
         out[o + 2] = (-SKY_RADIUS_M * cos(el) * cos(az)).toFloat()
     }
 
-    /** Replays the pass in [seconds], pinging from the satellite's direction. */
-    suspend fun replay(cat: Catalog, pass: Pass, seconds: Double = 16.0) {
+    /**
+     * Replays the pass by running the clock: time jumps to the rise and runs fast enough to cross the sky in [seconds],
+     * so the satellite itself (and every other dot on the ceiling) moves as it will on the night. A ping sounds from its
+     * direction. The clock stops at the highest point, at normal speed.
+     */
+    suspend fun replay(cat: Catalog, pass: Pass, seconds: Double = 20.0) {
         val sat = cat.byNorad(pass.norad) ?: return
-        val pts = Passes.track(cat.recs[sat.index], state.observer, pass.aosJd, pass.losJd, 160)
-        if (pts.isEmpty()) return
+        val rec = cat.recs[sat.index]
+        val rate = ((pass.losJd - pass.aosJd) * 86400.0 / seconds).toFloat().coerceAtLeast(1f)
+        state.setSim(Astro.millisFromJd(pass.aosJd - 2.0 / 86400.0), rate)
         val out = FloatArray(3)
-        val start = System.currentTimeMillis()
         var lastPing = 0L
-        while (coroutineContext.isActive) {
-            val f = (System.currentTimeMillis() - start) / (seconds * 1000)
-            if (f > 1) break
-            val tp = pts[(f * (pts.size - 1)).toInt().coerceIn(0, pts.size - 1)]
-            skyPoint(tp.azDeg, tp.elDeg, out, 0)
-            passMarker.place(Vector3(out[0], out[1], out[2]))
-            val now = System.currentTimeMillis()
-            if (now - lastPing > 2000) { ping?.let { runCatching { passMarker.playAudio(it) } }; lastPing = now }
-            delay(33)
+        try {
+            while (coroutineContext.isActive) {
+                val jd = state.simJd()
+                if (jd > pass.losJd) break
+                val lk = Passes.lookAt(rec, state.observer, jd)
+                if (lk != null && lk.elDeg > -1) {
+                    skyPoint(lk.azDeg, maxOf(lk.elDeg, 0.0), out, 0)
+                    passMarker.place(Vector3(out[0], out[1], out[2]))
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastPing > 2000) { ping?.let { runCatching { passMarker.playAudio(it) } }; lastPing = now }
+                delay(33)
+            }
+        } finally {
+            if (state.rate == rate) state.setSim(Astro.millisFromJd(pass.tcaJd), 1f)
+            Passes.lookAt(rec, state.observer, pass.tcaJd)?.let { lk -> skyPoint(lk.azDeg, lk.elDeg, out, 0); passMarker.place(Vector3(out[0], out[1], out[2])) }
         }
     }
 

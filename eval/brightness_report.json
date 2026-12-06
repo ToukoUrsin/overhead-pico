@@ -1,0 +1,80 @@
+{
+ "test_rows": 260,
+ "test_objects": 54,
+ "eye_limit": 5.5,
+ "measured_visible": 80,
+ "model": {
+  "mae": 1.167,
+  "median_abs": 1.186,
+  "bias": 0.429,
+  "within_1mag": 0.431,
+  "eye_accuracy": 0.735,
+  "eye_tp": 29,
+  "eye_fp": 18,
+  "eye_fn": 51,
+  "eye_tn": 162
+ },
+ "flat_oracle_m1000": 5.16,
+ "flat": {
+  "mae": 1.399,
+  "median_abs": 1.259,
+  "bias": -0.344,
+  "within_1mag": 0.473,
+  "eye_accuracy": 0.635,
+  "eye_tp": 54,
+  "eye_fp": 69,
+  "eye_fn": 26,
+  "eye_tn": 111
+ },
+ "v1": {
+  "eye_accuracy": 0.685,
+  "eye_fp": 82,
+  "eye_fn": 0,
+  "rule": "sunlit and range <= 2000 km"
+ },
+ "geometry_sunlit": 243,
+ "by_class": {
+  "constellation:globalstar": {
+   "n": 10,
+   "mae": 1.307
+  },
+  "constellation:hulianwang": {
+   "n": 50,
+   "mae": 1.865
+  },
+  "constellation:iridium": {
+   "n": 5,
+   "mae": 1.043
+  },
+  "constellation:kuiper": {
+   "n": 8,
+   "mae": 1.237
+  },
+  "constellation:oneweb": {
+   "n": 25,
+   "mae": 0.683
+  },
+  "constellation:qianfan": {
+   "n": 10,
+   "mae": 0.813
+  },
+  "constellation:starlink": {
+   "n": 27,
+   "mae": 0.846
+  },
+  "debris": {
+   "n": 5,
+   "mae": 0.333
+  },
+  "other_payload": {
+   "n": 25,
+   "mae": 0.768
+  },
+  "rocket_body": {
+   "n": 95,
+   "mae": 1.191
+  }
+ },
+ "tle_epochs": "CelesTrak GP current at run time; measurements 2026-11-26",
+ "source": "eval/data/MMT_SOURCES.md"
+}

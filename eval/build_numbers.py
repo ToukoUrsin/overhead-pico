@@ -36,6 +36,13 @@ nums.update({
     "eval_model": r["model"], "eval_catalog": r["catalog"],
     "note": "Pass eval: " + str(r["tools"]["asked"]) + " questions (ISS, Tianhe, Hubble over Helsinki, Tokyo, New York, Sydney), ground truth Skyfield on the same CelesTrak elements. Told to give its best estimate without tools, the same model's rise times were off by a median " + str(round(r["guess"]["median_error_s"] / 60)) + " min (" + str(r["guess"]["within_5_min"]) + " of " + str(r["guess"]["answered"]) + " within 5 min). Asked plainly without tools it gave a time in " + str(sum(x["answered"] for x in prior) + r["no_tools"]["answered"]) + " of " + str(sum(x["asked"] for x in prior) + r["no_tools"]["asked"]) + " tries over " + str(len(prior) + 1) + " runs.",
 })
+if os.path.exists(p("eval", "brightness_report.json")):
+    b = json.load(open(p("eval", "brightness_report.json")))
+    nums.update({"brightness_test_rows": b["test_rows"], "brightness_test_objects": b["test_objects"],
+                 "brightness_mae_mag": b["model"]["mae"], "brightness_flat_mae_mag": b["flat"]["mae"],
+                 "eye_accuracy_new": b["model"]["eye_accuracy"], "eye_accuracy_v1": b["v1"]["eye_accuracy"],
+                 "eye_accuracy_flat": b["flat"]["eye_accuracy"], "eye_false_visible_new": b["model"]["eye_fp"],
+                 "eye_false_visible_v1": b["v1"]["eye_fp"], "brightness_report": b})
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))
 shutil.copy(p("numbers.json"), p("android", "app", "src", "main", "assets", "verified.json"))

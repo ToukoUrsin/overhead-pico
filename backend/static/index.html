@@ -109,7 +109,7 @@
   </footer>
 </main>
 <script>
-const Q = ["When can I see the ISS from here?", "What is overhead right now?", "Show me every GPS satellite", "How high is the Chinese space station?"];
+const Q = ["When can I see the ISS from here?", "What is overhead right now?", "What can I see by eye right now?", "How high is the Chinese space station?"];
 const $id = id => document.getElementById(id);
 const chips = $id('chips');
 Q.forEach(q => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = q; b.type = 'button'; b.onclick = () => { $id('q').value = q; ask(); }; chips.appendChild(b); });

@@ -105,7 +105,7 @@ fun fmtIn(jdTarget: Double, jdNow: Double): String {
 val QUICK = listOf(
     "When can I see the ISS from here?",
     "What is overhead right now?",
-    "Show me every GPS satellite",
+    "What can I see by eye right now?",
     "How high is the Chinese space station?",
     "Fast-forward 90 minutes",
 )
@@ -232,11 +232,11 @@ fun SatPanel(state: AppState, onShowPass: (Pass) -> Unit) {
                 modifier = Modifier.fillMaxWidth().clickable { onShowPass(p) }.semantics { contentDescription = "Show pass " + fmtTime(p.aosJd, state.observer.tz) }.padding(vertical = 4.dp)) {
                 Text(fmtTime(p.aosJd, state.observer.tz), color = Ink.ink, fontSize = 18.sp, modifier = Modifier.width(170.dp))
                 Text(p.maxElDeg.roundToInt().toString() + "° max · " + Astro.compass(p.aosAzDeg) + "→" + Astro.compass(p.losAzDeg), color = Ink.soft, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                Text(if (p.visible) "visible" else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 15.sp)
+                Text(if (p.visible) String.format(Locale.ROOT, "visible · mag %.1f", p.peakMag) else fmtIn(p.aosJd, now), color = if (p.visible) Ink.ok else Ink.faint, fontSize = 15.sp)
             }
         }
         if (passes.isNotEmpty() && passes.take(4).none { it.visible })
-            Body(if (passes.take(4).any { it.tooFar }) "None of these is visible to the eye: this satellite is too far away to see without a telescope."
+            Body(if (passes.take(4).any { it.tooFar }) "None of these is visible to the eye: this satellite is too faint to see without a telescope."
                  else "None of these is visible to the eye (daylight or Earth's shadow). Ask when you can see it.", Ink.faint, 14)
     }
 }
@@ -279,9 +279,8 @@ fun TimePanel(state: AppState) {
         Pill("+1 h") { state.shift(60.0) }
         Pill("×60", active = state.rate == 60f) { state.changeRate(if (state.rate == 60f) 1f else 60f) }
         Pill("×600", active = state.rate == 600f) { state.changeRate(if (state.rate == 600f) 1f else 600f) }
-        Pill("On my table", active = state.wantTable) { state.wantTable = true }
     }
-    if (state.wantTable) Text(state.placement, color = Color.White, fontSize = 14.sp,
+    Text(state.placement, color = Color.White, fontSize = 14.sp,
         modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(999.dp)).padding(horizontal = 12.dp, vertical = 4.dp))
   }
 }
@@ -321,8 +320,8 @@ fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit, onSetN
         Body("Rises " + fmtTime(p.aosJd, state.observer.tz) + " in the " + Astro.compass(p.aosAzDeg) +
             ", highest " + p.maxElDeg.roundToInt() + "° at " + fmtTime(p.tcaJd, state.observer.tz, "HH:mm:ss") +
             ", sets in the " + Astro.compass(p.losAzDeg) + ".", Ink.ink, 16)
-        Body((if (p.visible) "Sunlit against a dark sky: visible to the naked eye. "
-              else if (p.tooFar) String.format(Locale.ROOT, "Sunlit, but %,.0f km away: too faint to see without a telescope. ", p.peakRangeKm)
+        Body((if (p.visible) String.format(Locale.ROOT, "Sunlit against a dark sky, about magnitude %.1f at its highest (estimated): visible to the naked eye. ", p.peakMag)
+              else if (p.tooFar) String.format(Locale.ROOT, "Sunlit, but only about magnitude %.1f (estimated, %,.0f km away): too faint to see without a telescope. ", p.peakMag, p.peakRangeKm)
               else "Not sunlit against a dark sky; not naked-eye visible. ") +
             fmtIn(p.aosJd, state.simJd()).replaceFirstChar { it.uppercase() } + ".", if (p.visible) Ink.ok else Ink.soft, 14)
         val ageD = sat?.let { p.tcaJd - it.el.epochJd } ?: 0.0
@@ -333,5 +332,77 @@ fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit, onSetN
             Pill("Set north") { onSetNorth() }
             Pill("Close") { onClose() }
         }
+    }
+}
+
+
+/** Setup card: what scene understanding found, and the one step left (north). */
+@Composable
+fun RoomPanel(state: AppState, onNorthWall: () -> Unit, onRescan: () -> Unit) {
+    Card(560.dp) {
+        Eyebrow("Your room")
+        Body(state.roomStatus, Ink.ink, 18)
+        if (state.roomSummary.isNotEmpty()) Body("PICO scene understanding: " + state.roomSummary, Ink.soft, 14)
+        if (state.roomReady) {
+            when {
+                state.northWall -> Body("Look at the wall that faces north and hold for two seconds, or pinch it. (The headset has no compass.)", Ink.accent, 18)
+                state.northFrom.isNotEmpty() -> Body("North: " + state.northFrom, Ink.ok, 16)
+                else -> Body("North is the way you faced at launch. Tap below, then look at the wall that faces north.", Ink.soft, 15)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.roomReady) Pill(if (state.northWall) "Cancel" else "Set north from a wall", active = !state.northWall) { onNorthWall() }
+            Pill("Scan room again") { onRescan() }
+        }
+    }
+}
+
+/** Caption under the ceiling: the time and what is up there. */
+@Composable
+fun CeilCaption(state: AppState) {
+    @Suppress("UNUSED_VARIABLE") val tick = state.clockTick
+    val day = state.sunEl > -6
+    Column(
+        modifier = Modifier.background(Color(0xCC0B1020), RoundedCornerShape(22.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("The sky above " + state.observer.name + (if (state.isLive) ", now" else ""), color = Color(0xFFDCE6FF), fontSize = 20.sp)
+        Text(fmtTime(state.simJd(), state.observer.tz, "EEE d MMM HH:mm:ss") + (if (state.isLive) "" else "  ×" + state.rate.roundToInt()), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (day) "Daylight: no satellite is visible to the eye now"
+            else state.ceilLit.toString() + " bright enough to see by eye · " + state.ceilDim + " too faint or in Earth's shadow",
+            color = Color(0xFFF2C46B), fontSize = 17.sp,
+        )
+        if (state.selOnCeiling.not()) Text("Look at a bright dot to name it", color = Color(0xFF9FB0D0), fontSize = 15.sp)
+    }
+}
+
+/** Tag next to the selected satellite on the ceiling. */
+@Composable
+fun CeilSatTag(state: AppState) {
+    val sat = (state.gazeNorad ?: state.selected)?.let { state.catalog?.byNorad(it) } ?: return
+    val live = state.selectedLive?.takeIf { it.norad == sat.norad }
+    @Suppress("UNUSED_VARIABLE") val tick = state.clockTick
+    if (live == null && sat.norad == state.gazeNorad) {
+        Column(
+            modifier = Modifier.background(Ink.paper, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(sat.name, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Text("Keep looking to follow it", color = Ink.soft, fontSize = 16.sp)
+        }
+        return
+    }
+    Column(
+        modifier = Modifier.background(Ink.paper, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(sat.name, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+        if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 18.sp)
+        val dark = state.sunEl < -6
+        Text(
+            when { live == null -> ""; !live.sunlit -> "In Earth's shadow: not visible"; !dark -> "Sunlit, but the sky is too bright"; !state.selVisible -> String.format(Locale.ROOT, "Sunlit, but about mag %.1f: too faint to see by eye", state.selMag); else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag) },
+            color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 16.sp,
+        )
     }
 }

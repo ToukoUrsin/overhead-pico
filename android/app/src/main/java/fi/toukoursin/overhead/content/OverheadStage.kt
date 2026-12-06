@@ -1,12 +1,16 @@
 package fi.toukoursin.overhead.content
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +25,14 @@ import androidx.core.content.ContextCompat
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.sense.base.AnchorUpdate
+import com.pico.spatial.sense.plane.PlaneAnchor
 import com.pico.spatial.sense.plane.PlaneTrackingManager
+import fi.toukoursin.overhead.scene.Room
+import fi.toukoursin.overhead.scene.RoomPlane
+import fi.toukoursin.overhead.ui.CeilCaption
+import fi.toukoursin.overhead.ui.CeilSatTag
+import fi.toukoursin.overhead.ui.RoomPanel
+import java.util.concurrent.ConcurrentHashMap
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
@@ -94,6 +105,17 @@ fun OverheadStage() {
             val d = sc.relativeToFacing(p.tcaAzDeg)
             when { abs(d) < 35 -> "ahead"; abs(d) > 135 -> "behind"; d > 0 -> "left"; else -> "right" }
         }
+    }
+
+    fun northFromWall(sc: OrbitScene, e: Entity) {
+        val wall = sc.skyRoom.wallEntities[e] ?: return
+        sc.setNorthYaw(sc.skyRoom.northYawFor(wall))
+        state.northWall = false; sc.skyRoom.showWalls(false); state.gazeWall = 0f
+        state.northSet = true
+        state.northFrom = "the " + wall.label.lowercase() + " you chose faces north"
+        state.catalog?.let { cat -> sc.showSkyPass(cat, state.skyPass) }
+        updateGuide()
+        Log.i(TAG, "north from wall " + wall)
     }
 
     fun showPass(p: fi.toukoursin.overhead.orbit.Pass) {
@@ -170,6 +192,20 @@ fun OverheadStage() {
         }
     }
 
+    // Test hook: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field.
+    // Guarded by the DUMP permission, which only the adb shell holds, so other apps cannot send it.
+    DisposableEffect(Unit) {
+        val rx = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val q = i.getStringExtra("q")?.trim().orEmpty()
+                if (q.isNotEmpty()) { state.question = q; ask(q) }
+            }
+        }
+        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK"),
+            android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(rx) } }
+    }
+
     // Catalogue: bundled snapshot first (works offline), then a fresher copy from the backend.
     LaunchedEffect(Unit) {
         if (state.catalog == null) {
@@ -235,11 +271,13 @@ fun OverheadStage() {
         state.selectedPasses = withContext(Dispatchers.Default) { Passes.find(cat.recs[sat.index], state.observer, jd, 2.0, 10.0, 6) }
     }
 
-    // Plane detection (on request): seat the globe on a real table when one is found.
-    LaunchedEffect(scene, state.wantTable) {
+    // Room scan at launch: PICO plane detection finds the ceiling (the sky is drawn on it), the walls and a table for the globe.
+    LaunchedEffect(scene, state.roomScan) {
         val sc = scene ?: return@LaunchedEffect
-        if (!state.wantTable) return@LaunchedEffect
-        state.placement = "Looking for a table…"
+        if (state.roomScan == 0) return@LaunchedEffect
+        var w = 0
+        while (!sc.placed && w < 50) { delay(100); w++ }
+        state.roomStatus = "Looking at your room…"
         val act = context.findActivity() ?: return@LaunchedEffect
         if (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(act, arrayOf(SPATIAL_DATA), 7)
@@ -247,32 +285,78 @@ fun OverheadStage() {
         var n = 0
         while (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED && n < 120) { delay(500); n++ }
         if (ContextCompat.checkSelfPermission(act, SPATIAL_DATA) != PackageManager.PERMISSION_GRANTED) {
-            state.placement = "Spatial data permission not granted: globe placed in front of you"
+            state.roomStatus = "Spatial data permission not granted: the sky is drawn as a dome around you."
+            state.placement = "Globe placed in front of you"
             return@LaunchedEffect
         }
-        var seated = false
-        runCatching {
+        val anchors = ConcurrentHashMap<java.util.UUID, PlaneAnchor>()
+        val changes = java.util.concurrent.atomic.AtomicInteger(0)
+        val sub = runCatching {
             PlaneTrackingManager.subscribeAnchorUpdate { upd ->
-                if (seated) return@subscribeAnchorUpdate
-                if (upd.event != AnchorUpdate.Event.ADDED && upd.event != AnchorUpdate.Event.UPDATED) return@subscribeAnchorUpdate
                 val a = upd.anchor
-                if (upd.event == AnchorUpdate.Event.ADDED) Log.i(TAG, "plane " + a.semantics)
-                if (a.semantics.toString() != "TABLE") return@subscribeAnchorUpdate
-                val p = sc.root.convertPositionFrom(a.transform.position, null)
-                val d = hypot((p.x - sc.headPos.x).toDouble(), (p.z - sc.headPos.z).toDouble())
-                if (d > 2.5 || p.y > sc.headPos.y) return@subscribeAnchorUpdate
-                CoroutineScope(Dispatchers.Main).launch {
-                    sc.seatOnTable(p.x, p.y, p.z)
-                    state.placement = "Seated on your table (PICO plane detection)"
+                when (upd.event) {
+                    AnchorUpdate.Event.REMOVED -> anchors.remove(a.anchorUUID)
+                    AnchorUpdate.Event.UNKNOWN -> {}
+                    else -> anchors[a.anchorUUID] = a
                 }
-                seated = true
+                changes.incrementAndGet()
+            }.also { PlaneTrackingManager.start() }
+        }.onFailure { Log.w(TAG, "plane tracking", it) }.getOrNull()
+        if (sub == null) {
+            state.roomStatus = "Plane detection unavailable: the sky is drawn as a dome around you."
+            return@LaunchedEffect
+        }
+        runCatching { PlaneTrackingManager.loadAllAnchors().forEach { anchors[it.anchorUUID] = it }; changes.incrementAndGet() }
+            .onFailure { Log.w(TAG, "loadAllAnchors", it) }
+        var seen = -1
+        var t = 0
+        try {
+            while (t < 90) {
+                if (changes.get() != seen && anchors.isNotEmpty()) {
+                    delay(800) // let a burst of updates land, then rebuild once
+                    seen = changes.get()
+                    val planes = anchors.values.mapNotNull { a -> runCatching { RoomPlane.from(a, sc.root) }.onFailure { Log.w(TAG, "plane", it) }.getOrNull() }
+                    val room = Room(planes, sc.headPos)
+                    val seated = sc.applyRoom(room)
+                    state.roomSummary = room.summary()
+                    state.roomReady = room.ceilings.isNotEmpty()
+                    if (seated) { state.onTable = true; state.placement = "Globe seated on your table (PICO plane detection)" }
+                    state.roomStatus = if (state.roomReady) "Look up: your ceiling is open to the real sky over " + state.observer.name + "." +
+                        (if (seated) " The globe is on your table." else "")
+                    else "No ceiling found yet: the sky is drawn as a dome around you."
+                    state.skyPass?.let { p -> state.catalog?.let { sc.showSkyPass(it, p) } }
+                }
+                delay(500); t++
             }
-            PlaneTrackingManager.start()
-            delay(20_000)
-            if (!seated) state.placement = "No table found yet: the globe stays in front of you"
-        }.onFailure {
-            Log.w(TAG, "plane tracking", it)
-            state.placement = "Plane detection unavailable: globe placed in front of you"
+        } finally {
+            runCatching { sub.cancel() }
+        }
+    }
+
+    // Head gaze: hold on a wall to set north from it; look at a ceiling dot to name it, hold to follow it.
+    LaunchedEffect(scene) {
+        val sc = scene ?: return@LaunchedEffect
+        var wallE: Entity? = null
+        var wallSince = 0L; var satN = -1; var satSince = 0L
+        while (true) {
+            delay(120)
+            val now = System.currentTimeMillis()
+            val gw = sc.gaze()
+            if (state.northWall) {
+                val e = gw?.let { sc.skyRoom.wallAt(it) }
+                if (e == null || e != wallE) { wallE = e; wallSince = now }
+                val prog = ((now - wallSince) / 2000f).coerceAtMost(1f)
+                sc.skyRoom.lightWall(e, prog); state.gazeWall = prog
+                if (e != null && prog >= 1f) { northFromWall(sc, e); wallE = null }
+            }
+            if (sc.ceil.enabled) {
+                val g = gw?.let { w -> val o = sc.skyRoom.worldToLocal(w[0], w[1], w[2]); val f = sc.skyRoom.worldToLocal(w[0] + w[3], w[1] + w[4], w[2] + w[5]); floatArrayOf(o.x, o.y, o.z, f.x - o.x, f.y - o.y, f.z - o.z) }
+                val n = g?.let { sc.skyRoom.satAt(it) } ?: -1
+                if (n < 0 || n != satN) { satN = n; satSince = now }
+                sc.skyRoom.gazeNorad = n
+                state.gazeNorad = n.takeIf { it >= 0 && it != state.selected }
+                if (n >= 0 && now - satSince >= 1200 && state.selected != n) { state.selected = n; state.gazeNorad = null; Log.i(TAG, "ceiling gaze pick " + n) }
+            }
         }
     }
 
@@ -282,7 +366,11 @@ fun OverheadStage() {
                 .pointerInput(scene) {
                     detectSpatialTapGesture(context, TargetEntity.any()) { v ->
                         val sc = scene ?: return@detectSpatialTapGesture
-                        v.targetEntity?.let { e -> sc.markerNorad[e]?.let { state.selected = it } }
+                        Log.i(TAG, "tap target=" + v.targetEntity + " kind=" + v.interactionKind)
+                        val e = v.targetEntity ?: return@detectSpatialTapGesture
+                        sc.markerNorad[e]?.let { state.selected = it }
+                        sc.skyRoom.poolNorad[e]?.let { state.selected = it; Log.i(TAG, "ceiling pick " + it) }
+                        if (sc.skyRoom.wallEntities.containsKey(e)) northFromWall(sc, e)
                     }
                 }
                 .pointerInput(scene) {
@@ -298,6 +386,9 @@ fun OverheadStage() {
                 AttachmentPanel("pass") { PicoTheme { PassPanel(state, onReplay = { state.skyPass?.let { showPass(it) } }, onClose = { state.skyPass = null; scene?.showSkyPass(state.catalog ?: return@PassPanel, null) },
                     onSetNorth = { val sc = scene; val cat = state.catalog; if (sc != null && cat != null && sc.setNorthHere()) { state.northSet = true; sc.showSkyPass(cat, state.skyPass); updateGuide() } }) } }
                 AttachmentPanel("guide") { PicoTheme { GuideTag(state) } }
+                AttachmentPanel("room") { PicoTheme { RoomPanel(state, onNorthWall = { val sc = scene; if (sc != null) { state.northWall = !state.northWall; sc.skyRoom.showWalls(state.northWall) } }, onRescan = { state.roomScan++ }) } }
+                AttachmentPanel("ceil-cap") { PicoTheme { CeilCaption(state) } }
+                AttachmentPanel("ceil-sat") { PicoTheme { CeilSatTag(state) } }
                 for (c in listOf("N", "E", "S", "W")) AttachmentPanel("sky-" + c) { PicoTheme { SkyLabel(c) } }
                 for (k in listOf("aos", "tca", "los")) AttachmentPanel("sky-" + k) { PicoTheme { PassTag(state, k) } }
             },
@@ -306,7 +397,10 @@ fun OverheadStage() {
                 if (sc != null) {
                     val on = state.skyPass != null
                     attachments.entity("guide")?.let { it.enabled = on && state.guide != null }
-                    for (id in listOf("pass", "sky-N", "sky-E", "sky-S", "sky-W", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on }
+                    for (id in listOf("pass", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on }
+                    for (id in listOf("sky-N", "sky-E", "sky-S", "sky-W")) attachments.entity(id)?.let { it.enabled = on || state.roomReady }
+                    attachments.entity("ceil-cap")?.let { it.enabled = state.roomReady }
+                    attachments.entity("ceil-sat")?.let { it.enabled = state.roomReady && (state.selOnCeiling || state.gazeNorad != null) }
                 }
             },
         ) { content, attachments ->
@@ -321,12 +415,15 @@ fun OverheadStage() {
                     if (s != 1f) e.scaleTo(s)
                 }
             }
-            put("ask", sc.deck, -0.52f, 0.10f, 0.10f, 26f)
-            put("trace", sc.deck, -0.52f, -0.34f, 0.10f, 26f)
-            put("sat", sc.deck, 0.50f, 0.10f, 0.10f, -26f)
-            put("verified", sc.deck, 0.50f, -0.32f, 0.10f, -26f)
-            put("time", sc.deck, 0f, -0.33f, 0.14f, 0f)
-            put("guide", sc.deck, 0f, 0.27f, 0.06f, 0f)
+            put("ask", sc.console, -0.52f, 0.06f, 0.12f, 26f)
+            put("trace", sc.console, -0.52f, -0.38f, 0.12f, 26f)
+            put("sat", sc.console, 0.50f, 0.06f, 0.12f, -26f)
+            put("verified", sc.console, 0.50f, -0.36f, 0.12f, -26f)
+            put("time", sc.console, 0f, -0.33f, 0.14f, 0f)
+            put("guide", sc.console, 0f, 0.27f, 0.06f, 0f)
+            put("room", sc.console, 0f, 0.47f, 0.02f, 0f, 0.9f)
+            put("ceil-cap", sc.skyUi, 0f, 0.9f, -0.6f, 0f, 1.6f)
+            put("ceil-sat", sc.skyUi, 0f, 0.9f, -0.6f, 0f, 1.5f)
             put("pass", sc.skyUi, 0f, 0.45f, -SKY_RADIUS_M + 0.3f, 0f, 1.7f)
             val r = SKY_RADIUS_M - 0.05f
             put("sky-N", sc.skyUi, 0f, -0.15f, -r, 0f, 2.2f)
@@ -336,6 +433,9 @@ fun OverheadStage() {
             for (k in listOf("aos", "tca", "los")) put("sky-" + k, sc.skyUi, 0f, 0f, -r, 0f, 2.4f)
             sc.passLabels = listOf("aos", "tca", "los").map { attachments.entity("sky-" + it) }
             sc.passPanel = attachments.entity("pass")
+            sc.compassLabels = listOf("N", "E", "S", "W").map { attachments.entity("sky-" + it) }
+            sc.skyRoom.capPanel = attachments.entity("ceil-cap")
+            sc.skyRoom.satTag = attachments.entity("ceil-sat")
             scene = sc
         }
     }

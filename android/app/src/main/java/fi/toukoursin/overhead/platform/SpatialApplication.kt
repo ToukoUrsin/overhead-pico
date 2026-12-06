@@ -7,6 +7,7 @@ import fi.toukoursin.overhead.mainApp
 class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        fi.toukoursin.overhead.orbit.Brightness.assets = assets
         launch(::mainApp)
     }
 }
