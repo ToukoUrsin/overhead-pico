@@ -19,3 +19,12 @@ for name, lat, lon, tz in [("Tokyo", 35.6895, 139.69171, "Asia/Tokyo"), ("Beijin
         res, s = app.t_next_passes(x, cat, norad, days=10, visible_only=True, limit=10)
         print("PASSES", name, norad, s)
         for p in res["passes"]: print("   ", p["aos_local"], p["max_elevation_deg"], p.get("estimated_magnitude_at_peak"), p.get("visible_from_local"), p.get("visible_until_local"), p.get("visible_highest_elevation_deg"))
+
+t = C("Toronto", 43.65, -79.38, "America/Toronto", "2026-12-07T00:00:00+00:00")
+res, s = app.t_brightest_now(t, cat); print("BRIGHT", s, json.dumps(res.get("visible_by_group")))
+res, s = app.t_next_passes(t, cat, 25544, days=3); print("LIST", res["as_list"], res["now_local"], [p["starts_in_min"] for p in res["passes"]])
+
+x = C("Tokyo", 35.6895, 139.69171, "Asia/Tokyo", "2026-12-07T09:00:00+00:00")
+res, s = app.t_next_passes(x, cat, 48274, days=2, min_max_elevation_deg=0)
+print("WHY", res["as_list"])
+res, s = app.t_set_observer(x, cat, place="Lagos"); print("OBSNOW", json.dumps(res))

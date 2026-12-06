@@ -416,15 +416,22 @@ def _detail(ctx, cat, i, p):
     floor = min(10.0, p["max_el"] - 2)
     nid = cat.rows[i]["NORAD_CAT_ID"]
     vis, dim = [], []
+    up_lit = up_lit_dark = False
     for k in range(n):
         lim = eye_limit(sun_alt[k])
-        if alt[k] < floor or not lit[k] or lim is None: continue
+        if alt[k] < floor or not lit[k]: continue
+        up_lit = True
+        if lim is None: continue
+        up_lit_dark = True
         m = magnitude(nid, satp[:, k], obsp[:, k], sunp[:, k])
         (vis if m <= lim else dim).append((m, k))
     bright = bool(vis)
     mag = min(vis)[0] if vis else (min(dim)[0] if dim else None)
     p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng, peak_mag=mag,
              visible=bright, too_far=bool(dim) and not bright)
+    if not vis:
+        p["why_not"] = ("too faint to see by eye" if dim else "the sky is too bright then (daylight or twilight)" if up_lit
+                        else "it is in Earth's shadow for the whole pass" if up_lit_dark is False and not up_lit else "")
     if vis:
         ks = sorted(k for _, k in vis)
         p.update(vis_from=tt[ks[0]], vis_to=tt[ks[-1]], vis_max_el=float(max(alt[k] for k in ks)))
@@ -467,7 +474,9 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             **({"estimated_magnitude_at_peak": round(p["peak_mag"], 1)} if p.get("peak_mag") is not None else {}),
             **({"visible_from_local": ctx.local(p["vis_from"]), "visible_until_local": ctx.local(p["vis_to"]),
                 "visible_highest_elevation_deg": round(p["vis_max_el"], 1)} if p.get("vis_from") is not None else {}),
-            **({"too_faint_to_see": True} if p["too_far"] else {})} for p in ps]
+            **({"too_faint_to_see": True} if p["too_far"] else {}),
+            **({"not_visible_because": p["why_not"]} if p.get("why_not") else {}),
+            "starts_in_min": round((p["aos"].tt - ctx.t.tt) * 1440)} for p in ps]
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
     allp = _all_passes(ctx, cat, i, t0, days)
@@ -476,6 +485,10 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
            "passes_above_horizon_in_window": len(allp)}
     matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
     out["matching_passes_in_window"] = len(matching)
+    out["as_list"] = "; ".join("%s, peak %.0f° at %s, %s" % (r["aos_local"], r["max_elevation_deg"], r["tca_local"][-9:].strip(),
+                                 "visible, about magnitude %.1f" % r["estimated_magnitude_at_peak"] if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", ""))
+                               for r in res)
+    out["now_local"] = ctx.local(ctx.t)
     if len(matching) > len(res): out["shown"] = "the first %d of %d matching passes" % (len(res), len(matching))
     if res:
         age_d = ps[0]["tca"].tt - 69.184 / 86400 - jd_of(row["EPOCH"])
@@ -550,21 +563,25 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
     el = look_all(cat, ctx, t)
     obs = ctx.topos.at(t).position.km; sun = EARTH.at(t).observe(SUN).position.km
     rows, lit = [], 0
+    lit_group = defaultdict(int)
     for i in np.where(el >= min_elevation_deg - 1)[0]:
         sat = cat.sat(int(i)); g = sat.at(t)
         if not g.is_sunlit(eph): continue
         alt, az, dist = (sat - ctx.topos).at(t).altaz()
         if alt.degrees < min_elevation_deg: continue
         lit += 1
+        lit_group[cat.groups[int(i)]] += 1
         m = magnitude(cat.rows[i]["NORAD_CAT_ID"], g.position.km, obs, sun)
         if m <= lim: rows.append((m, alt.degrees, az.degrees, dist.km, int(i)))
     rows.sort()
+    by_group = defaultdict(int)
+    for r in rows: by_group[cat.groups[r[4]]] += 1
     top = [{"norad": int(cat.rows[i]["NORAD_CAT_ID"]), "name": cat.rows[i]["OBJECT_NAME"], "estimated_magnitude": round(m, 1),
             "elevation_deg": round(a, 1), "direction": compass(z), "range_km": round(d)} for m, a, z, d, i in rows[:max(1, min(int(limit or 8), 20))]]
     if ctx.client != "web" and top:
         ctx.actions.append({"type": "highlight", "norads": [x["norad"] for x in top], "label": "Bright enough to see now"})
     return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "eye_limit_magnitude": lim,
-            "sunlit_above_elevation": lit, "visible_count": len(rows), "brightest": top,
+            "sunlit_above_elevation": lit, "visible_count": len(rows), "visible_by_group": dict(by_group), "sunlit_but_too_faint_by_group": {g: n - by_group.get(g, 0) for g, n in lit_group.items() if n - by_group.get(g, 0) > 0}, "brightest": top,
             "method": "estimated magnitude from published photometry or radar size, range and phase; not a measurement"}, \
         str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
 
@@ -603,7 +620,7 @@ def t_set_observer(ctx, cat, place: str):
         label = "%.2f°%s, %.2f°%s" % (abs(lat), "S" if lat < 0 else "N", abs(lon), "W" if lon < 0 else "E")
         ctx.name, ctx.lat, ctx.lon, ctx.tz, ctx.passes = label, lat, lon, tz, {}
         ctx.actions.append({"type": "set_observer", "name": label, "lat": lat, "lon": lon, "tz": tz})
-        return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz}, "observer → " + label
+        return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz, "local_time_now": ctx.local(ctx.t)}, "observer → " + label
     # Open-Meteo matches a name only in the language asked for, so "Ciudad de México" needs es. Try the usual ones.
     hits = []
     for lang in ("en", "es", "fr", "de", "pt", "it"):
@@ -619,7 +636,7 @@ def t_set_observer(ctx, cat, place: str):
     ctx.lat, ctx.lon, ctx.tz = float(h["latitude"]), float(h["longitude"]), h.get("timezone") or "UTC"
     ctx.passes = {}
     ctx.actions.append({"type": "set_observer", "name": h["name"], "lat": ctx.lat, "lon": ctx.lon, "tz": ctx.tz})
-    return {"ok": True, "observer": ctx.name, "lat": round(ctx.lat, 4), "lon": round(ctx.lon, 4), "timezone": ctx.tz}, \
+    return {"ok": True, "observer": ctx.name, "lat": round(ctx.lat, 4), "lon": round(ctx.lon, 4), "timezone": ctx.tz, "local_time_now": ctx.local(ctx.t)}, \
         "observer → " + ctx.name + " (Open-Meteo geocoding)"
 
 
@@ -685,6 +702,13 @@ Rules:
 - Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, and call no tools.
 - If the user asks for a pass "right over", "overhead" or "straight up", call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is.
 - If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass the same tool returned after it. Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
+- Whenever the user names a place, call set_observer for it before any other tool, even if it looks like the current observer's region.
+- "Today", "tonight" and "tomorrow" mean the date at the place asked about: take it from set_observer's local_time_now, not from the app clock below.
+- Answer in the language of the user's question.
+- When a pass is not visible, say why with its not_visible_because, and never also call that pass visible.
+- Passes with a positive starts_in_min are still to come: talk about them in the future tense ("passes at", "will be visible"), never "passed".
+- When you list passes, use next_passes' as_list text; give every pass in it.
+- For "is Starlink (or GPS, OneWeb, any group) visible tonight", call brightest_now with time set to tonight (for example 19:00 local, or 2 hours after sunset) and say how many of that group visible_by_group counts then (and how many more are sunlit but too faint, from sunlit_but_too_faint_by_group), naming the brightest; do not answer from one satellite's passes.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
 - If search_catalog returns a match_note, follow it.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.

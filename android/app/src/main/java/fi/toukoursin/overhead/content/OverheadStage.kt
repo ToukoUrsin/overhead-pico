@@ -118,14 +118,14 @@ fun OverheadStage() {
         Log.i(TAG, "north from wall " + wall)
     }
 
-    fun showPass(p: fi.toukoursin.overhead.orbit.Pass) {
+    fun showPass(p: fi.toukoursin.overhead.orbit.Pass, replaySeconds: Double = 20.0) {
         val sc = scene ?: return
         val cat = state.catalog ?: return
         state.skyPass = p
         sc.showSkyPass(cat, p)
         updateGuide()
         replayJob?.cancel()
-        replayJob = scope.launch { state.replaying = true; try { sc.replay(cat, p) } finally { state.replaying = false } }
+        replayJob = scope.launch { state.replaying = true; try { sc.replay(cat, p, replaySeconds) } finally { state.replaying = false } }
     }
 
     fun apply(a: AgentAction) {
@@ -193,12 +193,12 @@ fun OverheadStage() {
     }
 
     // Test hooks: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field;
-    // `-a fi.toukoursin.overhead.REPLAY` replays the drawn pass like the "Replay pass" button.
+    // `-a fi.toukoursin.overhead.REPLAY [--ei s 45]` replays the drawn pass like the "Replay pass" button (in s seconds, default 20).
     // Guarded by the DUMP permission, which only the adb shell holds, so other apps cannot send it.
     DisposableEffect(Unit) {
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                if (i.action == "fi.toukoursin.overhead.REPLAY") { state.skyPass?.let { showPass(it) }; return }
+                if (i.action == "fi.toukoursin.overhead.REPLAY") { state.skyPass?.let { showPass(it, i.getIntExtra("s", 20).coerceIn(5, 300).toDouble()) }; return }
                 val q = i.getStringExtra("q")?.trim().orEmpty()
                 if (q.isNotEmpty()) { state.question = q; ask(q) }
             }
@@ -353,6 +353,7 @@ fun OverheadStage() {
             }
             if (sc.ceil.enabled) {
                 val g = gw?.let { w -> val o = sc.skyRoom.worldToLocal(w[0], w[1], w[2]); val f = sc.skyRoom.worldToLocal(w[0] + w[3], w[1] + w[4], w[2] + w[5]); floatArrayOf(o.x, o.y, o.z, f.x - o.x, f.y - o.y, f.z - o.z) }
+                sc.skyRoom.followSel = state.skyPass != null
                 val n = g?.let { sc.skyRoom.satAt(it) } ?: -1
                 if (n < 0 || n != satN) { satN = n; satSince = now }
                 sc.skyRoom.gazeNorad = n

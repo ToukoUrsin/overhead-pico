@@ -195,11 +195,16 @@ class SkyRoom(private val context: Context, private val state: AppState, private
 
     /** NORAD id of the ceiling satellite nearest a ray (sky-local frame) within [maxDeg], or -1. */
     var lastGazeCos = -1f
+    var followSel = false
+    /** selPos as last drawn: selPos itself is cleared while a frame is propagated, which the gaze loop must not see. */
+    @Volatile private var selShown: FloatArray? = null
     fun satAt(g: FloatArray, maxDeg: Float = 8f): Int {
         var best = -1; var bc = cos(maxDeg * PI / 180).toFloat(); lastGazeCos = -1f
+        // While a pass is drawn, the tag rides on that satellite wherever the user looks: it is the one to watch.
+        if (followSel && selShown != null) return selNorad
         // The selected satellite wins when it is in the cone, so a module flying with it (ISS (ZVEZDA) next to
         // ISS (ZARYA)) or a Starlink crossing its path never steals the tag during a pass.
-        selPos?.let { s ->
+        selShown?.let { s ->
             val vx = s[0] - g[0]; val vy = s[1] - g[1]; val vz = s[2] - g[2]
             val l = sqrt(vx * vx + vy * vy + vz * vz).coerceAtLeast(1e-6f)
             val c = (vx * g[3] + vy * g[4] + vz * g[5]) / l
@@ -347,6 +352,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
             poolIds[poolN] = candNorad[c]; for (j in 0..2) poolPos[poolN * 3 + j] = candPos[c * 3 + j]; poolN++
         }
         val sp = selPos
+        selShown = sp
         if (sp != null) { selDot.place(Vector3(sp[0], sp[1], sp[2])); selDot.enabled = true } else selDot.enabled = false
         val gi = (0 until poolN).firstOrNull { poolIds[it] == gazeNorad && gazeNorad != selNorad }
         val tp = if (gi != null) floatArrayOf(poolPos[gi * 3], poolPos[gi * 3 + 1], poolPos[gi * 3 + 2]) else sp
