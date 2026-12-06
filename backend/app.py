@@ -6,6 +6,7 @@ passes found with Skyfield, places geocoded with Open-Meteo. Tool calls that cha
 come back as actions the PICO app applies to the globe and the room.
 """
 import json, math, os, re, threading, time
+import inspect
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -180,6 +181,7 @@ class Ctx:
         self.actions, self.steps = [], []
         self.passes = {}
         self.client = "app"
+        self.question = ""
 
     @property
     def topos(self): return wgs84.latlon(self.lat, self.lon)
@@ -257,7 +259,7 @@ def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8)
     idx, pref, res_note = [], None, None
     if q.isdigit() and int(q) in cat.by_norad:
         idx = [cat.by_norad[int(q)]]
-    elif re.search(r"\b(geostationary|geosynchronous|geo sats?|geo satellites?)\b", q.lower()):
+    elif re.search(r"\b(geostationary|geosynchronous|geo sats?|geo satellites?)\b", q.lower()) and not re.sub(r"\b(geostationary|geosynchronous|geo|sats?|satellites?|a|the|any|tv|dish)\b|[^a-z]", "", q.lower()):
         # Geostationary: one turn per sidereal day, near-circular, hanging still over the equator.
         geo = [k for k, row in enumerate(cat.rows) if 0.98 < float(row["MEAN_MOTION"]) < 1.02 and float(row.get("ECCENTRICITY") or 0) < 0.01
                and float(row["INCLINATION"]) < 3.0]
@@ -290,13 +292,21 @@ def t_search_catalog(ctx, cat, query: str = "", group: str = "", limit: int = 8)
             if exact: idx = exact
             else: res_note = "No satellite is named exactly '%s'; these names contain it. Say so if you answer for one of them." % q
         if not idx and q:  # loose match: every distinctive word of the query, or a known alias inside it
-            words = [w for w in re.findall(r"[A-Z0-9-]+", q.upper()) if w not in LOOSE_STOP]
+            toks = re.findall(r"[A-Z0-9.-]+", q.upper())
+            slot = next((float(t[:-1]) * (-1 if t.endswith("W") else 1) for t in toks if re.fullmatch(r"\d+(?:\.\d+)?[EW]", t)), None)
+            words = [w.strip(".") for w in toks if w not in LOOSE_STOP and not re.fullmatch(r"\d+(?:\.\d+)?[EW]?", w) and w.strip(".")]
             alias = next((ALIASES[w.lower()] for w in words if w.lower() in ALIASES), None)
             for i, row in enumerate(cat.rows):
                 if group and cat.groups[i] != group: continue
                 n = row["OBJECT_NAME"].upper()
                 if (alias and n == alias.upper()) or (words and all(_name_hit(w, n) for w in words)): idx.append(i)
             if idx: res_note = "No satellite is named '%s'; these names contain its words. Say so if you answer for one of them." % q
+            if idx and slot is not None:  # "Astra 19.2E": the one parked nearest that orbital slot first
+                lon_of = lambda k: float(wgs84.subpoint_of(cat.sat(k).at(ctx.t)).longitude.degrees)
+                gap = lambda k: abs((lon_of(k) - slot + 180) % 360 - 180)
+                idx = sorted(idx, key=gap)
+                res_note = ("Sorted by distance from the orbital slot %.1f°%s; the first sits %.1f° from it. Call get_state on it for the dish elevation and compass direction."
+                            % (abs(slot), "W" if slot < 0 else "E", gap(idx[0])))
     total = len(idx)
     out = []
     for i in idx[:limit]:
@@ -489,6 +499,15 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                                  "visible, about magnitude %.1f" % r["estimated_magnitude_at_peak"] if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", ""))
                                for r in res)
     out["now_local"] = ctx.local(ctx.t)
+    if len(matching) <= 60:
+        vis = [p for p in matching if _detail(ctx, cat, i, p)["visible"]]
+        s = "%d passes peaking above %g° in the next %g days, %d of them visible by eye" % (len(matching), thr, days, len(vis))
+        if vis:
+            b = min(vis, key=lambda p: p.get("peak_mag") if p.get("peak_mag") is not None else 99)
+            hi = max(vis, key=lambda p: p["max_el"])
+            s += ("; first visible pass rises %s; brightest visible pass rises %s (about magnitude %.1f, peak %.0f°); highest visible pass rises %s (peak %.0f°)"
+                  % (ctx.local(vis[0]["aos"]), ctx.local(b["aos"]), b.get("peak_mag") or 0, b["max_el"], ctx.local(hi["aos"]), hi["max_el"]))
+        out["summary"] = s
     if len(matching) > len(res): out["shown"] = "the first %d of %d matching passes" % (len(res), len(matching))
     if res:
         age_d = ps[0]["tca"].tt - 69.184 / 86400 - jd_of(row["EPOCH"])
@@ -611,6 +630,11 @@ def t_set_observer(ctx, cat, place: str):
     if m:  # coordinates: "60.2, 24.9" or "60.2N 24.9E"
         lat = float(m.group(1)) * (-1 if (m.group(2) or "").upper() == "S" else 1)
         lon = float(m.group(3)) * (-1 if (m.group(4) or "").upper() == "W" else 1)
+        # The model sometimes drops the hemisphere letters the user wrote ("33.9S 18.4E" -> "33.9, 18.4"): take them from the question.
+        for qm in re.finditer(r"(\d+(?:\.\d+)?)\s*°?\s*([NS])\b[\s,]*(\d+(?:\.\d+)?)\s*°?\s*([EW])\b", getattr(ctx, "question", "") or "", re.I):
+            if abs(float(qm.group(1)) - abs(lat)) < 1e-6 and abs(float(qm.group(3)) - abs(lon)) < 1e-6:
+                lat = abs(lat) * (-1 if qm.group(2).upper() == "S" else 1)
+                lon = abs(lon) * (-1 if qm.group(4).upper() == "W" else 1)
         if not (-90 <= lat <= 90 and -180 <= lon <= 180): return {"error": "coordinates out of range"}, "bad coordinates"
         try:
             tz = httpx.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "timezone": "auto"},
@@ -705,6 +729,10 @@ Rules:
 - Whenever the user names a place, call set_observer for it before any other tool, even if it looks like the current observer's region.
 - "Today", "tonight" and "tomorrow" mean the date at the place asked about: take it from set_observer's local_time_now, not from the app clock below.
 - Answer in the language of the user's question.
+- If a tool returns an error, never answer as if it had worked: call it again with simpler arguments, or say it failed.
+- ISS, CSS (the Chinese space station Tiangong) and Hubble are satellites. For any satellite the user names (for example "Astra 19.2E"), call search_catalog with that name first, then get_state or next_passes on the result.
+- Give set_observer coordinates exactly as the user wrote them, with their N/S/E/W letters.
+- For questions about passes over several days, or the brightest or best pass, start from next_passes' summary (how many passes, how many visible, the brightest), then list as_list.
 - When a pass is not visible, say why with its not_visible_because, and never also call that pass visible.
 - Passes with a positive starts_in_min are still to come: talk about them in the future tense ("passes at", "will be visible"), never "passed".
 - When you list passes, use next_passes' as_list text; give every pass in it.
@@ -766,6 +794,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
     for h in (history or [])[-4:]:
         msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
     msgs.append({"role": "user", "content": question[:600]})
+    ctx.question = question or ""
     for _ in range(max_turns):
         specs = [s for s in TOOL_SPECS if ctx.client != "web" or s["function"]["name"] not in ("highlight", "filter_groups", "set_time")]
         kw = {"tools": specs, "tool_choice": "auto"} if use_tools else {}
@@ -779,6 +808,9 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
             t0 = time.perf_counter()
             try:
                 args = json.loads(tc.function.arguments or "{}")
+                if fn:  # models sometimes add arguments a tool does not take; drop them rather than fail
+                    ok_names = set(inspect.signature(fn[0]).parameters) - {"ctx", "cat"}
+                    args = {k: v for k, v in (args or {}).items() if k in ok_names}
                 res, summary = fn[0](ctx, cat, **args) if fn else ({"error": "no such tool"}, "unknown tool")
             except Exception as e:
                 args, res, summary = {}, {"error": str(e)[:200]}, "error: " + str(e)[:80]

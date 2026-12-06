@@ -28,3 +28,11 @@ x = C("Tokyo", 35.6895, 139.69171, "Asia/Tokyo", "2026-12-07T09:00:00+00:00")
 res, s = app.t_next_passes(x, cat, 48274, days=2, min_max_elevation_deg=0)
 print("WHY", res["as_list"])
 res, s = app.t_set_observer(x, cat, place="Lagos"); print("OBSNOW", json.dumps(res))
+
+x = C("Cape", 0, 0, "UTC", "2026-12-06T22:30:00+00:00"); x.question = "hubble from 33.9S 18.4E"
+res, s = app.t_set_observer(x, cat, place="33.9, 18.4"); print("HEMI", s)
+x = C("Berlin", 52.52, 13.41, "Europe/Berlin", "2026-12-06T22:30:00+00:00")
+res, s = app.t_search_catalog(x, cat, query="astra 19.2E"); print("ASTRA", json.dumps(res)[:500])
+res, s = app.t_search_catalog(x, cat, query="geostationary"); print("GEO2", res["total_matches"])
+x = C("London", 51.5, -0.12, "Europe/London", "2026-12-06T22:30:00+00:00")
+res, s = app.t_next_passes(x, cat, 25544, days=10, min_max_elevation_deg=10, limit=10); print("SUMM", res.get("summary"))
