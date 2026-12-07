@@ -529,7 +529,15 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                 "visible_highest_elevation_deg": round(p["vis_max_el"], 1)} if p.get("vis_from") is not None else {}),
             **({"too_faint_to_see": True} if p["too_far"] else {}),
             **({"not_visible_because": p["why_not"]} if p.get("why_not") else {}),
-            "starts_in_min": round((p["aos"].tt - ctx.t.tt) * 1440)} for p in ps]
+            "starts_in_min": round((p["aos"].tt - ctx.t.tt) * 1440), "part_of_day": _part_of_day(ctx, p["aos"])} for p in ps]
+    if re.search(r"\b(tonight|tonite|this evening)\b", ctx.question or "", re.I):
+        lo, hi = _tonight(ctx, t0)
+        for r, p in zip(res, ps): r["tonight"] = bool(lo <= p["aos"].tt <= hi)
+        n_t = sum(r["tonight"] for r in res)
+        tonight_note = ("%d of these passes fall tonight (17:00 to 06:00 local). Any pass with tonight=false is not tonight: never call it tonight; "
+                        "if none is tonight, say there is none tonight first, then give the next one with its day and time." % n_t)
+    else:
+        tonight_note = None
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
     allp = _all_passes(ctx, cat, i, t0, days)
@@ -538,6 +546,15 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
            "passes_above_horizon_in_window": len(allp)}
     matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
     out["matching_passes_in_window"] = len(matching)
+    if tonight_note: out["tonight_note"] = tonight_note
+    if visible_only:  # the passes that do happen but cannot be seen: the answer when the user only asked when it passes
+        nv = [p for p in allp if p["max_el"] >= thr and p["aos"].tt < t0.tt + 1 and not _detail(ctx, cat, i, p)["visible"]][:3]
+        if nv:
+            out["passes_not_visible_next_24h"] = [{"aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]), "los_local": ctx.local(p["los"]),
+                                                   "max_elevation_deg": round(p["max_el"], 1), "part_of_day": _part_of_day(ctx, p["aos"]),
+                                                   "not_visible_because": _detail(ctx, cat, i, p).get("why_not", "")} for p in nv]
+            out["not_visible_note"] = ("These passes in the next 24 hours happen but cannot be seen by eye. If the user asked when it passes or goes over "
+                                       "(not whether they can see it), give these as its passes, with why they are not visible.")
     def _vis_text(r):
         f, u = r["visible_from_local"][-9:].strip(), r["visible_until_local"][-9:].strip()
         s = ("visible %s to %s" % (f, u) if f != u else "visible briefly around %s" % f) + " (up to %.0f°), about magnitude %.1f at its brightest" % (
@@ -586,6 +603,26 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     what = ("naked-eye visible " if visible_only else "") + ("pass" if len(matching) == 1 else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
     shown = ("showing " + str(len(res)) + " of " + str(len(matching))) if len(matching) > len(res) else str(len(matching))
     return out, shown + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
+
+
+def _zone(ctx):
+    try: return ZoneInfo(ctx.tz)
+    except Exception: return timezone.utc
+
+
+def _part_of_day(ctx, t):
+    h = datetime.fromisoformat(t.utc_iso().replace("Z", "+00:00")).astimezone(_zone(ctx)).hour
+    return "night" if h < 5 or h >= 22 else "morning" if h < 12 else "afternoon" if h < 17 else "evening"
+
+
+def _tonight(ctx, t0):
+    """Tonight as a TT window: 17:00 to 06:00 local, the night that contains t0 or follows it."""
+    z = _zone(ctx)
+    d = datetime.fromisoformat(t0.utc_iso().replace("Z", "+00:00")).astimezone(z)
+    day = d.date() - timedelta(days=1) if d.hour < 6 else d.date()
+    lo = datetime(day.year, day.month, day.day, 17, 0, tzinfo=z)
+    hi = lo + timedelta(hours=13)
+    return ts.from_datetime(lo).tt, ts.from_datetime(hi).tt
 
 
 def at_time(ctx, time: str = "", offset_minutes: float = 0):
@@ -836,6 +873,9 @@ Rules:
 - A place name means its best-known place (Tokio is Tokyo, Japan), as set_observer returns it; say the country.
 - Always call show_pass with rises_local set to the aos_local of the pass your answer describes.
 - "Will I see" or "will it be visible" is a "can I see" question.
+- whats_overhead gives positions only, not brightness: never call an object it returns bright or visible; for that use brightest_now.
+- "Brightest pass" or "best pass" with no satellite named: check the ISS (NORAD 25544) with next_passes visible_only=true and days=7 (it is by far the brightest regular satellite), and give its brightest visible pass.
+- Use part_of_day and the day in each pass's local time to match "morning", "evening" or "tonight"; never call a pass tonight unless its tonight field is true.
 - A question about Starlink, OneWeb or another constellation that does not say train, newest or just launched is a group question even when it says "passes": use the group rule with brightest_now across the night, not the train.
 - "Closest" or "nearest" satellite: use the closest field of whats_overhead (min_elevation_deg=0), never the highest one.
 - "Brightest pass": among the visible passes next_passes returned, pick the lowest estimated magnitude. When a pass has visible_from_local, say it can be seen from then until visible_until_local.

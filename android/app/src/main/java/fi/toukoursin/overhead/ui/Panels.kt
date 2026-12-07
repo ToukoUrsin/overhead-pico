@@ -401,7 +401,14 @@ fun CeilSatTag(state: AppState) {
         if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 18.sp)
         val dark = state.sunEl < -6
         Text(
-            when { live == null -> ""; !live.sunlit -> "In Earth's shadow: not visible"; !dark -> "Sunlit, but the sky is too bright"; !state.selVisible -> String.format(Locale.ROOT, "Sunlit, but about mag %.1f: too faint to see by eye", state.selMag); else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag) },
+            when {
+                live == null -> ""
+                !dark -> if (live.sunlit) "Sunlit, but the sky is too bright" else "In Earth's shadow: not visible"
+                // The room sky works out light and brightness every frame; the selected-satellite state can lag a fast clock by a step.
+                state.selMag.isNaN() -> if (state.selOnCeiling || !live.sunlit) "In Earth's shadow: not visible" else "Sunlit"
+                !state.selVisible -> String.format(Locale.ROOT, "Sunlit, but about mag %.1f: too faint to see by eye", state.selMag)
+                else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag)
+            },
             color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 16.sp,
         )
     }
