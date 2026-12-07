@@ -347,6 +347,13 @@ def t_get_state(ctx, cat, norad: int, time: str = "", offset_minutes: float = 0)
     if abs(age_d) > 30:
         res["warning"] = ("This time is %.0f days %s the epoch of the orbit elements (%s). SGP4 is only reliable within days to a few weeks of the epoch, "
                           "so this position is not trustworthy; say so." % (abs(age_d), "after" if age_d > 0 else "before", row["EPOCH"][:10]))
+    if 0.95 < float(row["MEAN_MOTION"]) < 1.05 and float(row.get("ECCENTRICITY") or 0) < 0.05:
+        res["geostationary"] = True
+        res["note"] = (("%s is geostationary and always below the horizon from %s (%.1f° below it): it cannot be seen or received from here. "
+                        "Say that; do not give a dish direction or a negative elevation to point at." % (row["OBJECT_NAME"], ctx.name, -alt.degrees))
+                       if alt.degrees <= 0 else
+                       ("%s is geostationary: it stays at %.1f° elevation toward the %s (azimuth %.0f°) from %s, about %d km away, far too faint to see by eye."
+                        % (row["OBJECT_NAME"], alt.degrees, compass(az.degrees), az.degrees, ctx.name, dist.km)))
     ctx.actions.append({"type": "select", "norad": int(norad)})
     return res, row["OBJECT_NAME"] + ": " + str(round(h)) + " km up, el " + str(round(alt.degrees)) + "° from " + ctx.name
 
@@ -454,6 +461,9 @@ def _detail(ctx, cat, i, p):
     mag = best[0] if best else None
     kt = int(np.argmin(np.abs(tt.tt - p["tca"].tt)))
     p["shadow_at_peak"] = not bool(lit[kt])
+    # When it crosses the edge of Earth's shadow while above the horizon: it appears (comes out) or vanishes (goes in) then.
+    p["shadow_events"] = [("comes out of Earth's shadow" if lit[k] else "enters Earth's shadow", tt[k]) for k in range(1, n)
+                          if alt[k] >= 0 and alt[k - 1] >= 0 and bool(lit[k]) != bool(lit[k - 1])]
     if best: p.update(mag_at=tt[best[1]], mag_el=float(alt[best[1]]))
     p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng, peak_mag=mag,
              visible=bright, too_far=bool(dim) and not bright)
@@ -523,7 +533,8 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
             **({"estimated_magnitude_at_brightest": round(p["peak_mag"], 1), "brightest_at_local": ctx.local(p["mag_at"]),
                 "elevation_at_brightest_deg": round(p["mag_el"], 1)} if p.get("peak_mag") is not None and p.get("mag_at") is not None else {}),
-            **({"in_earth_shadow_at_peak": True} if p.get("shadow_at_peak") and p["visible"] else {}),
+            **({"shadow_note": "; ".join("%s at %s" % (w, ctx.local(t)[-9:].strip()) for w, t in p.get("shadow_events", []))} if p.get("shadow_events") and p["visible"] else {}),
+            **({"orbit_data_age_days": round(p["tca"].tt - 69.184 / 86400 - jd_of(row0["EPOCH"]), 1)} if p["tca"].tt - 69.184 / 86400 - jd_of(row0["EPOCH"]) > 3 else {}),
             **({"low_pass": "never above 10° while visible: needs a clear, flat horizon"} if p["visible"] and p.get("vis_max_el", 90) < 10 else {}),
             **({"visible_from_local": ctx.local(p["vis_from"]), "visible_until_local": ctx.local(p["vis_to"]),
                 "visible_highest_elevation_deg": round(p["vis_max_el"], 1)} if p.get("vis_from") is not None else {}),
@@ -538,6 +549,18 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                         "if none is tonight, say there is none tonight first, then give the next one with its day and time." % n_t)
     else:
         tonight_note = None
+    win = _asked_window(ctx)
+    window_note = None
+    if win:
+        wlo, whi, wlab = win
+        for r, p in zip(res, ps): r["in_asked_window"] = bool(wlo <= p["aos"].tt <= whi)
+        k_in = sum(r["in_asked_window"] for r in res)
+        window_note = ("The user asked about %s: %s to %s. %d of the passes listed fall in it (in_asked_window=true). If none does, the answer for %s is No: "
+                       "say that first, then give the next %spass after it with its date; never present a pass outside it as %s."
+                       % (wlab, ctx.local(ts.tt_jd(wlo)), ctx.local(ts.tt_jd(whi)), k_in, wlab, "visible " if visible_only else "", wlab))
+        if t0.tt > wlo + 1 / 1440:
+            iso = datetime.fromisoformat(ts.tt_jd(wlo).utc_iso().replace("Z", "+00:00")).astimezone(_zone(ctx)).strftime("%Y-%m-%dT%H:%M")
+            window_note += " This search started at %s, after the start of the asked time: call next_passes again with start=%s first." % (ctx.local(t0), iso)
     ctx.actions.append({"type": "select", "norad": int(norad)})
     row = cat.rows[i]; name = row["OBJECT_NAME"]
     allp = _all_passes(ctx, cat, i, t0, days)
@@ -547,6 +570,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
     out["matching_passes_in_window"] = len(matching)
     if tonight_note: out["tonight_note"] = tonight_note
+    if window_note: out["asked_window_note"] = window_note
     if visible_only:  # the passes that do happen but cannot be seen: the answer when the user only asked when it passes
         nv = [p for p in allp if p["max_el"] >= thr and p["aos"].tt < t0.tt + 1 and not _detail(ctx, cat, i, p)["visible"]][:3]
         if nv:
@@ -559,11 +583,12 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         f, u = r["visible_from_local"][-9:].strip(), r["visible_until_local"][-9:].strip()
         s = ("visible %s to %s" % (f, u) if f != u else "visible briefly around %s" % f) + " (up to %.0f°), about magnitude %.1f at its brightest" % (
             r["visible_highest_elevation_deg"], r["estimated_magnitude_at_brightest"])
-        if r.get("in_earth_shadow_at_peak"): s += ", then in Earth's shadow at its peak"
+        if r.get("shadow_note"): s += "; " + r["shadow_note"]
         if r.get("low_pass"): s += ", low: needs a clear, flat horizon"
         return s
     out["as_list"] = "; ".join("%s, peak %.0f° at %s, %s" % (r["aos_local"], r["max_elevation_deg"], r["tca_local"][-9:].strip(),
-                                 _vis_text(r) if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", ""))
+                                 _vis_text(r) if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", "")) +
+                               (" (orbit data %.0f days old by then: times may shift by minutes)" % r["orbit_data_age_days"] if r.get("orbit_data_age_days") else "")
                                for r in res)
     out["now_local"] = ctx.local(ctx.t)
     if res:
@@ -602,7 +627,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                            if abs(ctx.lat) > reach and inc < 90 else "It does not rise above the horizon in this window.")
     what = ("naked-eye visible " if visible_only else "") + ("pass" if len(matching) == 1 else "passes") + (" peaking above %g°" % thr if thr > 0 else "")
     shown = ("showing " + str(len(res)) + " of " + str(len(matching))) if len(matching) > len(res) else str(len(matching))
-    return out, shown + " " + what + " of " + name + " in " + ("%g" % days) + " d" + (", first " + res[0]["aos_local"] if res else "")
+    return out, shown + " " + what + " of " + name + " in " + ("%g" % days) + " d" + ((", highest first: " if overhead_q else ", first ") + res[0]["aos_local"] if res else "")
 
 
 def _zone(ctx):
@@ -613,6 +638,47 @@ def _zone(ctx):
 def _part_of_day(ctx, t):
     h = datetime.fromisoformat(t.utc_iso().replace("Z", "+00:00")).astimezone(_zone(ctx)).hour
     return "night" if h < 5 or h >= 22 else "morning" if h < 12 else "afternoon" if h < 17 else "evening"
+
+
+def _asked_window(ctx):
+    """The time the question asks about, other than tonight (handled on its own): (lo_tt, hi_tt, label) or None."""
+    q = (ctx.question or "").lower()
+    z = _zone(ctx)
+    now = datetime.fromisoformat(ctx.t.utc_iso().replace("Z", "+00:00")).astimezone(z)
+    day = lambda d, h=0: datetime(d.year, d.month, d.day, h, tzinfo=z)
+    tm = now.date() + timedelta(days=1)
+    named = {"christmas eve": (12, 24), "christmas day": (12, 25), "christmas": (12, 25), "new year's eve": (12, 31), "new years eve": (12, 31),
+             "new year's day": (1, 1), "new years day": (1, 1)}
+    mon = {m: k + 1 for k, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+    md = next(((v, k) for k, v in named.items() if k in q), None)
+    if md is None:
+        m1 = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", q)
+        m2 = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b", q)
+        if m1: md = ((mon[m1.group(2)], int(m1.group(1))), m1.group(0))
+        elif m2: md = ((mon[m2.group(1)], int(m2.group(2))), m2.group(0))
+    if md:
+        (mm, dd), lab = md
+        try:
+            d = datetime(now.year + (1 if (mm, dd) < (now.month, now.day) else 0), mm, dd).date()
+            return ts.from_datetime(max(now, day(d))).tt, ts.from_datetime(day(d + timedelta(days=1))).tt, lab + " (the whole local day)"
+        except ValueError:
+            pass
+    if re.search(r"\b(this week|within (a|one) week|next (7|seven) days|in the next week)\b", q):
+        lo, hi, lab = now, now + timedelta(days=7), "this week (the next 7 days)"
+    elif re.search(r"\bthis weekend\b", q):
+        sat = now.date() + timedelta(days=(5 - now.weekday()) % 7)
+        lo, hi, lab = max(now, day(sat)), day(sat + timedelta(days=2)), "this weekend"
+    elif re.search(r"\btomorrow (morning|before dawn)\b", q):
+        lo, hi, lab = day(tm, 4), day(tm, 12), "tomorrow morning"
+    elif re.search(r"\btomorrow (evening|night)\b", q):
+        lo, hi, lab = day(tm, 17), day(tm, 17) + timedelta(hours=13), "tomorrow evening and night"
+    elif re.search(r"\btomorrow\b", q):
+        lo, hi, lab = day(tm), day(tm + timedelta(days=1)), "tomorrow"
+    elif re.search(r"\btoday\b", q):
+        lo, hi, lab = now, day(tm), "today"
+    else:
+        return None
+    return ts.from_datetime(lo).tt, ts.from_datetime(hi).tt, lab
 
 
 def _tonight(ctx, t0):
@@ -739,6 +805,14 @@ def t_set_observer(ctx, cat, place: str):
         ctx.name, ctx.lat, ctx.lon, ctx.tz, ctx.passes = label, lat, lon, tz, {}
         ctx.actions.append({"type": "set_observer", "name": label, "lat": lat, "lon": lon, "tz": tz})
         return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz, "local_time_now": ctx.local(ctx.t)}, "observer → " + label
+    pole = re.fullmatch(r"\s*(?:the\s+)?(?:geographic(?:al)?\s+)?(north|south)\s+pole\s*", place or "", re.I)
+    if pole:  # the geocoder knows the town of North Pole, Alaska, not the pole itself
+        north = pole.group(1).lower() == "north"
+        label = "the North Pole (90°N)" if north else "the South Pole (90°S)"
+        ctx.name, ctx.lat, ctx.lon, ctx.tz, ctx.passes = label, 90.0 if north else -90.0, 0.0, "UTC" if north else "Antarctica/South_Pole", {}
+        ctx.actions.append({"type": "set_observer", "name": label, "lat": ctx.lat, "lon": 0.0, "tz": ctx.tz})
+        return {"ok": True, "observer": label, "lat": ctx.lat, "lon": 0.0, "timezone": ctx.tz, "local_time_now": ctx.local(ctx.t),
+                "note": "The geographic pole, not the town of North Pole, Alaska (ask for 'North Pole, Alaska' for that)." if north else ""}, "observer → " + label
     # Open-Meteo matches a name only in the language asked for, so "Ciudad de México" needs es. Try the usual ones.
     # A bare name means its best-known place: "Tokio" is Tokyo, not Tokio, North Dakota. English results can lack the big
     # city ("Tokio" is not its English name), so ask in every language at once and take the most populous hit.
@@ -759,18 +833,31 @@ def t_set_observer(ctx, cat, place: str):
                 en = httpx.get("https://geocoding-api.open-meteo.com/v1/get", params={"id": hits[0]["id"], "language": "en"}, headers=UA, timeout=15).json()
             except Exception:
                 en = None
-        if en and en.get("name"): hits = [dict(hits[0], name=en["name"], country=en.get("country", hits[0].get("country")))]
+        if en and en.get("name"): hits = [dict(hits[0], name=en["name"], country=en.get("country", hits[0].get("country")), admin1=en.get("admin1", hits[0].get("admin1")))]
     if not hits:
         return {"error": "place not found: the geocoder has no match for '%s'. If the name is in another language or script, "
                          "call set_observer again with its English name. Otherwise tell the user you could not find that place; "
                          "never answer for the previous observer instead." % place}, "no match for " + place
     h = hits[0]
+    same, seen_ids = [], set()
+    for x in order:
+        if x.get("id") in seen_ids or _norm(x.get("name", "")) != _norm(place.split(",")[0]): continue
+        seen_ids.add(x.get("id")); same.append(x)
+    others = [x for x in same if x.get("id") != hits[0].get("id") and (x.get("population") or 0) >= 0.05 * max(hits[0].get("population") or 1, 1)]
+    amb = None
+    if h.get("admin1") and _norm(h["admin1"]) != _norm(h["name"]) and (others or h.get("country_code") in ("US", "CA", "AU", "BR", "MX", "IN")):
+        h = dict(h, name=h["name"] + ", " + h["admin1"])
+    if others and "," not in place:
+        amb = ("Several places are called %s (also %s). This is the most populous one, %s. Say which one you used and that the user can name "
+               "another (for example '%s, %s')." % (place.strip(), "; ".join("%s, %s" % (x.get("admin1") or "", x.get("country") or "") for x in others[:3]),
+                                                     h["name"] + (", " + h["country"] if h.get("country") else ""), place.strip(), others[0].get("admin1") or others[0].get("country") or ""))
     ctx.name = h["name"] + (", " + h["country"] if h.get("country") else "")
     ctx.lat, ctx.lon, ctx.tz = float(h["latitude"]), float(h["longitude"]), h.get("timezone") or "UTC"
     ctx.passes = {}
     ctx.actions.append({"type": "set_observer", "name": h["name"], "lat": ctx.lat, "lon": ctx.lon, "tz": ctx.tz})
-    return {"ok": True, "observer": ctx.name, "lat": round(ctx.lat, 4), "lon": round(ctx.lon, 4), "timezone": ctx.tz, "local_time_now": ctx.local(ctx.t)}, \
-        "observer → " + ctx.name + " (Open-Meteo geocoding)"
+    out = {"ok": True, "observer": ctx.name, "lat": round(ctx.lat, 4), "lon": round(ctx.lon, 4), "timezone": ctx.tz, "local_time_now": ctx.local(ctx.t)}
+    if amb: out["ambiguous_place_note"] = amb
+    return out, "observer → " + ctx.name + " (Open-Meteo geocoding" + (", most populous of several" if amb else "") + ")"
 
 
 def _elements(r):
@@ -840,7 +927,8 @@ active satellite in front of them and can see passes drawn on a sky dome around 
 Rules:
 - Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory, and never say something can be seen unless a tool returned a pass for it.
 - Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
-- Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, and call no tools.
+- If the user asks what this is, what you can do, or how to use it, call no tools and say in two short sentences that Overhead draws the real sky and every satellite above them on their ceiling and a globe, and that they can ask when something passes and see it drawn across the room; then suggest three questions: "When can I see the ISS from here?", "What can I see by eye right now?", "Show me every GPS satellite".
+- Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, give one example question, and call no tools.
 - If the user asks for a pass "right over", "overhead" or "straight up", call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is.
 - If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass after it that the same kind of call returned (for a "can I see" question, the first visible one from visible_only=true; never offer a pass that is not visible as the answer to "can I see"). Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
 - Whenever the user names a place, call set_observer for it before any other tool, even if it looks like the current observer's region.
@@ -855,9 +943,11 @@ Rules:
 - When you list passes, use next_passes' as_list text; give every pass in it.
 - For "is Starlink (or GPS, OneWeb, any group, or anything) visible tonight", brightest_now checks one moment only: call it three times with time set across the night (about 1.5 hours after sunset, around 22:00, and about 1.5 hours before sunrise, local) and give, for each moment you checked, how many of that group visible_by_group counts then (and how many more sunlit_but_too_faint_by_group counts), naming the brightest. Never state a count a tool did not return, and never answer a "tonight" question from a single check of right now.
 - "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
-- A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if in_earth_shadow_at_peak is set, say it fades into Earth's shadow before its highest point. If low_pass is set, say it stays low and needs a clear horizon.
+- A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if shadow_note is set, say it as given (when the satellite appears coming out of Earth's shadow, or vanishes going into it); never say more about the shadow than shadow_note does. If low_pass is set, say it stays low and needs a clear horizon.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
-- If search_catalog returns a match_note, follow it.
+- If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note or ambiguous_place_note, follow it.
+- When asked_window_note is present, start the answer with Yes only if a pass in the asked time is visible (or, for a "when does it pass" question, exists); otherwise start with No.
+- If a pass has orbit_data_age_days, say the orbit data will be that many days old by then, so its times may shift by minutes.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
 - When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation.
 - If next_passes returns no passes, report its note (lower passes, or an orbit that never rises here) and the threshold it used.
@@ -1018,7 +1108,11 @@ def gp_csv():
 @app.get("/api/health")
 def health():
     c = catalog()
-    return {"ok": True, "objects": len(c.rows), "fetched": c.fetched, "single_satellites_refreshed": c.refreshed if c.snapshot else None, "model": MODEL}
+    out = {"ok": True, "objects": len(c.rows), "fetched": c.fetched, "single_satellites_refreshed": c.refreshed if c.snapshot else None, "model": MODEL}
+    if c.snapshot:
+        out["note"] = ("CelesTrak allows one full download per 2-hour update; a freshly started machine inside that window serves the bundled snapshot. "
+                       "Every satellite the agent answers about is fetched fresh from CelesTrak first (single-satellite query), so answers use current elements.")
+    return out
 
 
 @app.get("/api/numbers")
@@ -1041,4 +1135,11 @@ def static(name: str):
 
 @app.on_event("startup")
 def warm():
-    threading.Thread(target=catalog, daemon=True).start()
+    def _go():
+        cat = catalog()
+        try:  # first-call costs (ephemeris segments, nutation tables) paid here, not by the first user
+            c = Ctx({}, datetime.now(timezone.utc), None); c.question = ""
+            t_next_passes(c, cat, 25544, days=2, visible_only=True)
+        except Exception as e:
+            print("warm-up failed:", e, flush=True)
+    threading.Thread(target=_go, daemon=True).start()
