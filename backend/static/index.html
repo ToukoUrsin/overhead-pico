@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Overhead · every satellite above you, in your room</title>
+<title>Overhead · the real sky, on your ceiling</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='%232f6fdf'/%3E%3Cellipse cx='16' cy='16' rx='15' ry='5' fill='none' stroke='%23e8a400' stroke-width='2' transform='rotate(-25 16 16)'/%3E%3C/svg%3E">
 <meta name="description" content="Overhead is a PICO mixed-reality app: a globe of every active satellite, an AI agent with real orbital tools, and passes drawn on the sky around you.">
 <style>
@@ -62,13 +62,13 @@
 <body>
 <main>
   <header><span class="dot"></span>Overhead</header>
-  <h1>Every satellite above you, in your room.</h1>
-  <p class="lede">A mixed-reality app for PICO. A globe of <span id="count">every active satellite</span> sits in your room, an AI agent answers questions with real orbital tools, and when you ask where to look, the pass is drawn on the sky around you.</p>
+  <h1>The real sky, on your ceiling.</h1>
+  <p class="lede">A mixed-reality app for PICO. Scene understanding finds your ceiling and walls, and Overhead opens them onto the real sky above you: the stars and every sunlit satellite, where they are right now. Ask the AI agent when something flies over, and it draws the pass across your ceiling and says whether your eye could see it. A globe of <span id="count">every active satellite</span> sits on your table.</p>
   <div class="row">
     <a class="btn primary" href="https://github.com/ToukoUrsin/overhead-pico/releases/latest">Download the APK</a>
     <a class="btn ghost" href="https://github.com/ToukoUrsin/overhead-pico">Source code</a>
   </div>
-  <div class="shot" id="shot" hidden><img src="/static/hero.jpg" alt="Overhead running in the PICO emulator: a textured Earth with thousands of satellites, panels with the ISS and its next passes" onload="document.getElementById('shot').hidden=false"></div>
+  <div class="shot" id="shot" hidden><img src="/static/hero2.jpg" alt="Overhead in the PICO emulator: the ceiling opened onto the night sky, with the ISS pass drawn across it" onload="document.getElementById('shot').hidden=false"></div>
 
   <section>
     <div class="eyebrow">Try the agent</div>
@@ -92,7 +92,7 @@
     <div class="grid3">
       <div><h3>Real orbits on the device</h3><p>The app propagates every object in CelesTrak's active catalogue with its own Kotlin port of SGP4, twice a second, and draws it on a textured Earth that turns with sidereal time. It also finds passes itself.</p></div>
       <div><h3>An agent with tools, not guesses</h3><p>The agent may only state numbers that come from its tools: catalogue search, SGP4 state, Skyfield pass prediction, what is overhead, geocoding. Its tool calls also drive the scene.</p></div>
-      <div><h3>The sky, in your room</h3><p>Ask where to look and the pass is drawn as an arc on a sky dome around you, with a spatial sound moving along it. Face north and tap Set north to line it up with the real sky. The app recomputes the pass itself and shows how far it is from the agent's answer.</p></div>
+      <div><h3>The sky, on your ceiling</h3><p>Ask where to look and the pass is drawn across your ceiling, down to the spot on the wall where it sets. Turn around points you at it, and replay moves the satellite along it. Its tag says whether it is bright enough to see, from a brightness model tested on telescope measurements. Set north from a wall lines the sky up with your room.</p></div>
     </div>
   </section>
 
