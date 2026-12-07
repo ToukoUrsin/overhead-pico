@@ -439,7 +439,8 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         satTag?.let { e ->
             if (tp != null) {
                 val sp = tp
-                val x = sp[0] * 0.8f; val y = sp[1] * 0.8f - 0.16f; val z = sp[2] * 0.8f
+                // A tag carrying the agent's answer is taller: hang it lower so it never covers the satellite.
+                val x = sp[0] * 0.8f; val y = sp[1] * 0.8f - (if (state.tagAnswer != null && state.tagAskNorad == gazeNorad.takeIf { it >= 0 } ?: state.selected) 0.36f else 0.16f); val z = sp[2] * 0.8f
                 e.place(Vector3(x, y, z)); e.turn(facing(x, y, z))
             }
         }

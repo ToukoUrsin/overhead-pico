@@ -96,6 +96,9 @@ class AppState {
     var gazeWall by mutableStateOf(0f)
     /** Progress (0-1) of a gaze hold on the selected ceiling satellite; at 1 the agent is asked about it. */
     var gazeAsk by mutableStateOf(0f)
+    /** The satellite a look-to-ask (or a pinch on the ceiling) asked about; its answer is shown on its ceiling tag. */
+    var tagAskNorad by mutableStateOf<Int?>(null)
+    var tagAnswer by mutableStateOf<String?>(null)
     /** The selected satellite is sunlit, the sky is dark and it is close enough to see by eye. */
     var selVisible by mutableStateOf(false)
     /** Estimated apparent magnitude of the selected satellite now (NaN when not sunlit). */

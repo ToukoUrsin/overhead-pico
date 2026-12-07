@@ -1,5 +1,6 @@
 package fi.toukoursin.overhead.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -377,7 +380,7 @@ fun CeilCaption(state: AppState) {
     }
 }
 
-/** Tag next to the selected satellite on the ceiling. */
+/** Tag next to the selected satellite on the ceiling. Look to ask: a ring fills while you keep looking, then the agent's answer lands here. */
 @Composable
 fun CeilSatTag(state: AppState) {
     val sat = (state.gazeNorad ?: state.selected)?.let { state.catalog?.byNorad(it) } ?: return
@@ -385,37 +388,60 @@ fun CeilSatTag(state: AppState) {
     @Suppress("UNUSED_VARIABLE") val tick = state.clockTick
     if (live == null && sat.norad == state.gazeNorad) {
         Column(
-            modifier = Modifier.background(Ink.paper, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.background(Ink.paper, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(sat.name, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Text("Keep looking to pick it", color = Ink.soft, fontSize = 16.sp)
+            Text(sat.name, color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+            Text("Keep looking", color = Ink.soft, fontSize = 20.sp)
         }
         return
     }
+    val asked = state.tagAskNorad == sat.norad
+    val answer = state.tagAnswer?.takeIf { asked }
+    val waiting = asked && state.asking
     Column(
-        modifier = Modifier.background(Ink.paper, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(480.dp).background(Ink.paper, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.Start,
     ) {
-        Text(sat.name, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-        if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 18.sp)
-        val dark = state.sunEl < -6
-        Text(
-            when {
-                live == null -> ""
-                !dark -> if (live.sunlit) "Sunlit, but the sky is too bright" else "In Earth's shadow: not visible"
-                // The room sky works out light and brightness every frame; the selected-satellite state can lag a fast clock by a step.
-                state.selMag.isNaN() -> if (state.selOnCeiling || !live.sunlit) "In Earth's shadow: not visible" else "Sunlit"
-                !state.selVisible -> String.format(Locale.ROOT, "Sunlit, but about mag %.1f: too faint to see by eye", state.selMag)
-                else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag)
-            },
-            color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 16.sp,
-        )
-        if (state.gazeAsk > 0f) {
-            Text("Keep looking to ask the agent", color = Ink.soft, fontSize = 15.sp)
-            Box(Modifier.padding(top = 4.dp).width(180.dp).height(4.dp).background(Ink.soft.copy(alpha = 0.25f), RoundedCornerShape(2.dp))) {
-                Box(Modifier.width((180 * state.gazeAsk).dp).height(4.dp).background(Ink.accent, RoundedCornerShape(2.dp)))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (state.gazeAsk > 0f || waiting) {
+                GazeRing(if (waiting) 1f else state.gazeAsk, waiting)
+                Spacer(Modifier.width(14.dp))
+            }
+            Column {
+                Text(sat.name, color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
+                if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 20.sp)
             }
         }
+        val dark = state.sunEl < -6
+        val vis = when {
+            live == null -> ""
+            !dark -> if (live.sunlit) "Sunlit, but the sky is too bright" else "In Earth's shadow: not visible"
+            state.selMag.isNaN() -> if (state.selOnCeiling || !live.sunlit) "In Earth's shadow: not visible" else "Sunlit"
+            !state.selVisible -> String.format(Locale.ROOT, "Sunlit, but about mag %.1f: too faint to see by eye", state.selMag)
+            state.selMag > 4.5 -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: faint, needs a dark sky", state.selMag)
+            else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag)
+        }
+        if (vis.isNotEmpty()) Text(vis, color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 20.sp, modifier = Modifier.padding(top = 2.dp))
+        when {
+            answer != null -> {
+                Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(1.dp).background(Ink.line))
+                Text("Agent", color = Ink.accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                Text(answer, color = Ink.ink, fontSize = 24.sp, lineHeight = 31.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+            waiting -> Text("Asking the agent…", color = Ink.accent, fontSize = 20.sp, modifier = Modifier.padding(top = 10.dp))
+            state.gazeAsk > 0f -> Text("Keep looking to ask the agent", color = Ink.soft, fontSize = 20.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+/** The look-to-ask dwell ring: fills as you keep looking; full and pulsing while the agent works. */
+@Composable
+fun GazeRing(progress: Float, busy: Boolean) {
+    Canvas(Modifier.size(52.dp)) {
+        val w = 6.dp.toPx()
+        drawCircle(Ink.line, radius = size.minDimension / 2 - w / 2, style = Stroke(w))
+        drawArc(Ink.accent, -90f, 360f * progress, false, style = Stroke(w, cap = StrokeCap.Round))
+        if (busy) drawCircle(Ink.accent, radius = size.minDimension / 6)
     }
 }

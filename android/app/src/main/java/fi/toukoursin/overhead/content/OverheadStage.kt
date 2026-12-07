@@ -41,6 +41,7 @@ import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import fi.toukoursin.overhead.app.AgentAction
 import fi.toukoursin.overhead.app.AgentClient
 import fi.toukoursin.overhead.app.AppState
+import fi.toukoursin.overhead.app.Sfx
 import fi.toukoursin.overhead.orbit.Astro
 import fi.toukoursin.overhead.orbit.Catalog
 import fi.toukoursin.overhead.orbit.Observer
@@ -174,13 +175,15 @@ fun OverheadStage() {
         }
     }
 
-    fun ask(q: String) {
+    fun ask(q: String, tagFor: Int? = null) {
         if (state.asking) return
+        state.tagAskNorad = tagFor; state.tagAnswer = null
         scope.launch {
             state.asking = true; state.agentError = null; state.passFromAnswer = false
             try {
                 val r = AgentClient.ask(q, state.observer, state.simMillis(), state.selected, Overhead.history)
                 state.answer = r.answer; state.steps = r.steps; state.agentModel = r.model
+                if (tagFor != null && state.tagAskNorad == tagFor) { state.tagAnswer = r.answer; Sfx.land(); Log.i(TAG, "tag answer " + tagFor) }
                 Overhead.history.add(q to r.answer)
                 r.actions.forEach { apply(it) }
             } catch (e: Exception) {
@@ -346,7 +349,7 @@ fun OverheadStage() {
     LaunchedEffect(scene) {
         val sc = scene ?: return@LaunchedEffect
         var wallE: Entity? = null
-        var wallSince = 0L; var satN = -1; var satSince = 0L; var askedN = -1; var pickAt = 0L; var lastGazeAsk = 0L
+        var wallSince = 0L; var satN = -1; var satSince = 0L; var askedN = -1; var pickAt = 0L; var lastGazeAsk = 0L; var rising = false
         while (true) {
             delay(if (sc.skyRoom.revealing) 16 else 120)
             val now = System.currentTimeMillis()
@@ -367,15 +370,20 @@ fun OverheadStage() {
                 if (n < 0 || n != satN) { satN = n; satSince = now }
                 sc.skyRoom.gazeNorad = n
                 state.gazeNorad = n.takeIf { it >= 0 && it != state.selected }
-                if (n >= 0 && now - satSince >= 1200 && state.selected != n && state.skyPass == null) { state.selected = n; state.gazeNorad = null; pickAt = now; Log.i(TAG, "ceiling gaze pick " + n) }
+                if (n >= 0 && now - satSince >= 800 && state.selected != n && state.skyPass == null) { state.selected = n; state.gazeNorad = null; pickAt = now; Log.i(TAG, "ceiling gaze pick " + n) }
                 // Keep looking at the picked satellite: the agent is asked about it, as a pinch on it would.
                 if (n < 0) askedN = -1
                 // One gaze question at a time: after one, the next needs half a minute, so a fast satellite drifting out of view never sets off another.
                 val held = n >= 0 && n == state.selected && n != askedN && !state.asking && state.skyPass == null && now - lastGazeAsk > 30000
-                state.gazeAsk = if (held) ((now - maxOf(satSince + 1200, pickAt)) / 2300f).coerceIn(0f, 1f) else 0f
+                val holdFrom = maxOf(satSince + 800, pickAt)
+                state.gazeAsk = if (held) ((now - holdFrom) / 1700f).coerceIn(0f, 1f) else 0f
+                // Sound first: a tone climbs while the ring fills, and stops the moment you look away.
+                if (held && state.gazeAsk > 0f && !rising) { rising = true; Sfx.rise((1700 - (now - holdFrom)).toInt().coerceIn(300, 1700)) }
+                if (!held && rising) { rising = false; Sfx.stopRise() }
+                if (n != state.tagAskNorad && state.tagAnswer != null && n >= 0) { state.tagAnswer = null; state.tagAskNorad = null }
                 if (held && state.gazeAsk >= 1f) {
-                    askedN = n; state.gazeAsk = 0f; lastGazeAsk = now
-                    state.catalog?.byNorad(n)?.name?.let { name -> Log.i(TAG, "ceiling gaze ask " + n); run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q) } }
+                    askedN = n; state.gazeAsk = 0f; lastGazeAsk = now; rising = false
+                    state.catalog?.byNorad(n)?.name?.let { name -> Log.i(TAG, "ceiling gaze ask " + n); Sfx.chime(); run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q, n) } }
                 }
             }
         }
@@ -393,14 +401,14 @@ fun OverheadStage() {
                         if (e == null || e == sc.ceil) {
                             val g = sc.skyRoom.gazeNorad
                             val name = state.catalog?.byNorad(g)?.name
-                            if (g >= 0 && name != null && !state.asking) { state.selected = g; Log.i(TAG, "ceiling gaze pinch " + g); run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q) } }
+                            if (g >= 0 && name != null && !state.asking) { state.selected = g; Log.i(TAG, "ceiling gaze pinch " + g); Sfx.chime(); run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q, g) } }
                             return@detectSpatialTapGesture
                         }
                         sc.markerNorad[e]?.let { state.selected = it }
                         sc.skyRoom.poolNorad[e]?.let { n ->
                             state.selected = n; Log.i(TAG, "ceiling pick " + n)
                             val name = state.catalog?.byNorad(n)?.name
-                            if (name != null && !state.asking) run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q) }
+                            if (name != null && !state.asking) { Sfx.chime(); run { val q = "What is " + name + "? Can I see it right now?"; state.question = q; ask(q, n) } }
                         }
                         if (sc.skyRoom.wallEntities.containsKey(e)) northFromWall(sc, e)
                     }
