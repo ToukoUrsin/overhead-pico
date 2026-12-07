@@ -543,7 +543,9 @@ def _detail(ctx, cat, i, p):
         low_only = any(lit[k] and alt[k] < floor and eye_limit(sun_alt[k]) is not None for k in range(n))
         p["why_not"] = ("too faint to see by eye" if dim else "the sky is too bright then (daylight or twilight)" if up_lit
                         else "it is sunlit in a dark sky only while below %g°, too low to see in practice" % floor if low_only
-                        else "it is in Earth's shadow for the whole pass" if up_lit_dark is False and not up_lit else "")
+                        else "it is in Earth's shadow for the whole pass" if not any(lit[k] and alt[k] >= 0 for k in range(n))
+                        else "it stays below %g°, too low to see by eye" % floor if float(alt.max()) < floor
+                        else "the sky is too bright then (daylight or twilight)")
     if vis:
         ks = sorted(k for _, k in vis)
         p.update(vis_from=tt[ks[0]], vis_to=tt[ks[-1]], vis_max_el=float(max(alt[k] for k in ks)))
@@ -1105,6 +1107,8 @@ Rules:
 - When you list passes, use next_passes' as_list text; give every pass in it.
 - For "is Starlink (or GPS, OneWeb, any group, or anything) visible tonight", brightest_now checks one moment only: call it three times with time set across the night (about 1.5 hours after sunset, around 22:00, and about 1.5 hours before sunrise, local) and give, for each moment you checked, how many of that group visible_by_group counts then (and how many more sunlit_but_too_faint_by_group counts), naming the brightest. Never state a count a tool did not return, and never answer a "tonight" question from a single check of right now.
 - "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
+- Every pass has its own rise and set times: never join the rise of one pass and the set of another into one time range. For several passes on one day, give each pass's own times, or the count and the first one ("3 passes tomorrow, the first 08:12-08:18").
+- Say why a pass is not visible only as its not_visible_because says (shadow, bright sky, too low, too faint); never guess a reason.
 - A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if shadow_note is set, say it as given (when the satellite appears coming out of Earth's shadow, or vanishes going into it); never say more about the shadow than shadow_note does. If low_pass is set, say it stays low and needs a clear horizon.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
 - If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note, stale_note, tonight_note, next_visible_note or ambiguous_place_note, follow it.
