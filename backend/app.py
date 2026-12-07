@@ -569,6 +569,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
            "passes_above_horizon_in_window": len(allp)}
     matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
     out["matching_passes_in_window"] = len(matching)
+    ctx.__dict__["pass_total"] = len(matching)
     if tonight_note: out["tonight_note"] = tonight_note
     if window_note: out["asked_window_note"] = window_note
     if visible_only:  # the passes that do happen but cannot be seen: the answer when the user only asked when it passes
@@ -579,6 +580,15 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                                                    "not_visible_because": _detail(ctx, cat, i, p).get("why_not", "")} for p in nv]
             out["not_visible_note"] = ("These passes in the next 24 hours happen but cannot be seen by eye. If the user asked when it passes or goes over "
                                        "(not whether they can see it), give these as its passes, with why they are not visible.")
+    if not visible_only and res and not res[0]["naked_eye_visible"]:
+        # The first pass cannot be seen: also hand over the next pass that can, so the answer says when to look.
+        nxt = next((p for p in allp if p["max_el"] >= thr and p["aos"].tt > ps[0]["aos"].tt and _detail(ctx, cat, i, p)["visible"]), None)
+        if nxt is not None and nxt.get("vis_from") is not None:
+            out["next_visible_pass"] = {"aos_local": ctx.local(nxt["aos"]), "visible_from_local": ctx.local(nxt["vis_from"]), "visible_until_local": ctx.local(nxt["vis_to"]),
+                                        "max_elevation_deg": round(nxt["max_el"], 1), "estimated_magnitude_at_brightest": round(nxt["peak_mag"], 1) if nxt.get("peak_mag") is not None else None}
+            out["next_visible_note"] = "The first pass listed cannot be seen by eye. After giving it, add when it can next be seen: next_visible_pass (day, visible times, magnitude)."
+        else:
+            out["next_visible_note"] = "The first pass listed cannot be seen by eye, and no pass in this %g-day window can: say so." % days
     def _vis_text(r):
         f, u = r["visible_from_local"][-9:].strip(), r["visible_until_local"][-9:].strip()
         s = ("visible %s to %s" % (f, u) if f != u else "visible briefly around %s" % f) + " (up to %.0f°), about magnitude %.1f at its brightest" % (
@@ -591,6 +601,12 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
                                (" (orbit data %.0f days old by then: times may shift by minutes)" % r["orbit_data_age_days"] if r.get("orbit_data_age_days") else "")
                                for r in res)
     out["now_local"] = ctx.local(ctx.t)
+    ctx.__dict__["pass_lines"] = [(r["aos_local"].split()[-2],
+                                   "%s, peak %.0f°, %s" % (r["aos_local"].replace(" today", "").replace(" tomorrow", ""), r["max_elevation_deg"],
+                                   ("visible %s–%s, about magnitude %.1f" % (r["visible_from_local"].split()[-2], r["visible_until_local"].split()[-2], r["estimated_magnitude_at_brightest"])
+                                    if r["naked_eye_visible"] and r.get("visible_from_local") and r.get("estimated_magnitude_at_brightest") is not None else
+                                    "visible" if r["naked_eye_visible"] else "not visible by eye")))
+                                  for r in res]
     if res:
         hi_i = max(range(len(res)), key=lambda k: res[k]["max_elevation_deg"])
         out["highest_in_list"] = {"pass_index": hi_i, "rises_local": res[hi_i]["aos_local"], "peak_deg": res[hi_i]["max_elevation_deg"]}
@@ -928,8 +944,9 @@ Rules:
 - Every number, time or direction you state must come from a tool result in this conversation. Never estimate orbital facts from memory, and never say something can be seen unless a tool returned a pass for it.
 - Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
 - If the user asks what this is, what you can do, or how to use it, call no tools and say in two short sentences that Overhead draws the real sky and every satellite above them on their ceiling and a globe, and that they can ask when something passes and see it drawn across the room; then suggest three questions: "When can I see the ISS from here?", "What can I see by eye right now?", "Show me every GPS satellite".
+- The Moon, the Sun, planets, stars and deep-space probes are not in your catalogue and you have no tool for their positions: say exactly that in one sentence (you track artificial satellites in Earth orbit from CelesTrak's active catalogue), then give one example question you can answer, and call no tools.
 - Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, give one example question, and call no tools.
-- If the user asks for a pass "right over", "overhead" or "straight up", call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is.
+- If the user asks for a pass "right over", "directly overhead", "straight up" or the highest pass, call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is. A plain "over <place>" ("ISS over Paris", "au-dessus de Paris", "über Berlin", "passes over -33.9, 151.2") only names the place: answer with the first pass (or the first in the asked time), never the highest.
 - If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass after it that the same kind of call returned (for a "can I see" question, the first visible one from visible_only=true; never offer a pass that is not visible as the answer to "can I see"). Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
 - Whenever the user names a place, call set_observer for it before any other tool, even if it looks like the current observer's region.
 - "Today", "tonight" and "tomorrow" mean the date at the place asked about: take it from set_observer's local_time_now, not from the app clock below.
@@ -945,11 +962,11 @@ Rules:
 - "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
 - A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if shadow_note is set, say it as given (when the satellite appears coming out of Earth's shadow, or vanishes going into it); never say more about the shadow than shadow_note does. If low_pass is set, say it stays low and needs a clear horizon.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
-- If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note or ambiguous_place_note, follow it.
+- If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note, next_visible_note or ambiguous_place_note, follow it.
 - When asked_window_note is present, start the answer with Yes only if a pass in the asked time is visible (or, for a "when does it pass" question, exists); otherwise start with No.
 - If a pass has orbit_data_age_days, say the orbit data will be that many days old by then, so its times may shift by minutes.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
-- When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation.
+- When the user asks only when it passes or rises, call next_passes and draw the next pass. Your answer must give the times of exactly the pass you drew, and its peak elevation. If that pass is not visible to the eye, add when it can next be seen from next_visible_pass (day, visible times, magnitude).
 - If next_passes returns no passes, report its note (lower passes, or an orbit that never rises here) and the threshold it used.
 - "GPS" means only the US GPS constellation (group gps); other navigation systems are gnss.
 - To show a group ("show me every GPS satellite"): call filter_groups with that one group, then whats_overhead with that group and min_elevation_deg=0, and say how many of them are above the horizon now and name the highest. Do not call highlight.
@@ -969,10 +986,10 @@ Rules:
 - A question about Starlink, OneWeb or another constellation that does not say train, newest or just launched is a group question even when it says "passes": use the group rule with brightest_now across the night, not the train.
 - "Closest" or "nearest" satellite: use the closest field of whats_overhead (min_elevation_deg=0), never the highest one.
 - "Brightest pass": among the visible passes next_passes returned, pick the lowest estimated magnitude. When a pass has visible_from_local, say it can be seen from then until visible_until_local.
-- When the user asks for several passes (a list, "next 3 days"), list each pass the tool returned with its day, rise time and peak elevation, not only the first.
+- When the user asks for several passes (a list, "next 3 days", "passes" in the plural), call next_passes with days set to that span (3 for "next 3 days"), limit=10, and answer in at most 50 words from its summary: how many passes there are and how many are visible, and the first visible pass, called "the first visible pass" (day, visible times, magnitude), or that none is and when it can next be seen. Do not list the passes yourself and do not mention a list: the full list from the tool is added under your answer automatically.
 - If a tool returns a warning, drift_note or too_faint_note, say it briefly. If next_passes returns "shown" (the first N of M matching passes), say "the first N of M" and never present them as all of them or the one you drew as the only pass.
 - The catalogue is CelesTrak's active satellites: it holds almost no rocket bodies or debris. For a question about rocket bodies, debris or space junk, say the catalogue tracks active satellites only, so it cannot list them; do not say none are overhead.
-- Answer in at most 60 words (up to 90 for a list of passes), plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
+- Answer in at most 60 words (up to 160 for a list of passes over several days), plain sentences, times in the observer's local time exactly as the tools give them (HH:MM). No markdown, no lists.
 {client}Observer: {name} ({lat:.4f}, {lon:.4f}), time zone {tz}. App clock: {local} ({utc}). Selected satellite: {selected}."""
 WEB_NOTE = "The user is on the Overhead website, not in the headset: there is no globe, room or app clock here, and the drawn pass appears as a sky chart. Do not mention the globe, the room, highlighting, selecting or any view; for a request to show satellites, say how many there are and name a few; for a later time or a fast-forward, pass offset_minutes (or start for passes) instead of moving a clock.\n"
 
@@ -1004,6 +1021,18 @@ def chat(**kw):
             time.sleep(2 + 3 * attempt)
 
 
+LIST_Q = re.compile(r"\bnext\s+\d+\s*(days?|d)\b|\blist\b|this week|all (the )?passes|\bschedule\b|\b\d+\s*days\b|\bpasses (this|in the|for the|over the next)", re.I)
+
+
+def _with_list(question, ctx, answer):
+    """A question that asks for several passes gets all of them: the model tends to give only the first two, so add the rest from the tool result."""
+    lines = ctx.__dict__.get("pass_lines") or []
+    if not answer or len(lines) < 2 or not LIST_Q.search(question or ""): return answer
+    total = ctx.__dict__.get("pass_total") or len(lines)
+    head = ("All %d passes: " % len(lines)) if total <= len(lines) else ("The first %d of %d passes: " % (len(lines), total))
+    return answer + "\n" + head + "; ".join(s for _, s in lines) + "."
+
+
 def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
     cat = catalog()
     msgs = [{"role": "system", "content": SYSTEM.format(client=WEB_NOTE if ctx.client == "web" else "", name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), utc=ctx.t.utc_iso(), selected=ctx.selected or "none")}]
@@ -1018,7 +1047,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
         r = chat(model=MODEL, messages=msgs, max_completion_tokens=900, **kw)
         m = r.choices[0].message
         if not m.tool_calls:
-            return (m.content or "").strip()
+            return _with_list(question, ctx, (m.content or "").strip())
         msgs.append({"role": "assistant", "content": m.content or "", "tool_calls": [tc.model_dump() for tc in m.tool_calls]})
         for tc in m.tool_calls:
             fn = TOOLS.get(tc.function.name)
