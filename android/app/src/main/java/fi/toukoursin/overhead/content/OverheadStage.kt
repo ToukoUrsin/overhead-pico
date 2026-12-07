@@ -185,7 +185,9 @@ fun OverheadStage() {
                 state.answer = r.answer; state.steps = r.steps; state.agentModel = r.model
                 if (tagFor != null && state.tagAskNorad == tagFor) { state.tagAnswer = r.answer; Sfx.land(); Log.i(TAG, "tag answer " + tagFor) }
                 Overhead.history.add(q to r.answer)
-                r.actions.forEach { apply(it) }
+                // A glance question ("Can I see it right now?") keeps the sky live: its answer may name a later pass,
+                // but it does not jump the clock or draw that pass over the sky you are looking at (tap the pass row for that).
+                r.actions.filter { tagFor == null || (it !is AgentAction.ShowPass && it !is AgentAction.SetTime) }.forEach { apply(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "ask failed", e)
                 state.agentError = e.message ?: e.javaClass.simpleName
@@ -370,7 +372,7 @@ fun OverheadStage() {
                 if (n < 0 || n != satN) { satN = n; satSince = now }
                 sc.skyRoom.gazeNorad = n
                 state.gazeNorad = n.takeIf { it >= 0 && it != state.selected }
-                if (n >= 0 && now - satSince >= 800 && state.selected != n && state.skyPass == null) { state.selected = n; state.gazeNorad = null; pickAt = now; Log.i(TAG, "ceiling gaze pick " + n) }
+                if (n >= 0 && now - satSince >= 800 && state.selected != n && state.skyPass == null) { state.selected = n; state.gazeNorad = null; pickAt = now; Log.i(TAG, "ceiling gaze pick " + n); AgentClient.warm() }
                 // Keep looking at the picked satellite: the agent is asked about it, as a pinch on it would.
                 if (n < 0) askedN = -1
                 // One gaze question at a time: after one, the next needs half a minute, so a fast satellite drifting out of view never sets off another.

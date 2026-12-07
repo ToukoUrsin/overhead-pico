@@ -24,6 +24,15 @@ class AgentReply(val answer: String, val model: String, val steps: List<ToolStep
 
 /** Talks to the Overhead backend, which runs the tool-using agent (the LLM key never ships in the APK). */
 object AgentClient {
+    /** Wakes the backend (it sleeps when idle) a moment before a question is likely, so the answer comes sooner. */
+    fun warm() {
+        Thread {
+            runCatching {
+                (URL("$BACKEND/api/health").openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000 }.run { inputStream.use { it.readBytes() }; disconnect() }
+            }
+        }.start()
+    }
+
     suspend fun ask(question: String, obs: Observer, simMs: Long, selected: Int?, history: List<Pair<String, String>>): AgentReply =
         withContext(Dispatchers.IO) {
             val body = JSONObject()

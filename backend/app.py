@@ -68,6 +68,47 @@ def jd_of(epoch: str) -> float:
     return dt.timestamp() / 86400.0 + 2440587.5
 
 
+_one_down_until = 0.0  # single-satellite CelesTrak queries paused until then (after a failure)
+TLE_MIRRORS = ("https://tle.ivanstanojevic.me/api/tle/%d", "https://db.satnogs.org/api/tle/?norad_cat_id=%d&format=json")
+
+
+def _probe_celestrak():
+    """At start-up, find out once (in the background) whether CelesTrak answers this host, so no question waits for it."""
+    global _one_down_until
+    try:
+        httpx.get(CELESTRAK_ONE % 25544, headers=UA, timeout=3).raise_for_status()
+    except Exception as e:
+        _one_down_until = time.time() + 900
+        print("celestrak probe failed:", e, flush=True)
+
+
+threading.Thread(target=_probe_celestrak, daemon=True).start()
+
+
+def _tle_mirror(norad, old):
+    """Current two-line elements for one satellite from public mirrors of CelesTrak / Space-Track data, as a GP row."""
+    for url in TLE_MIRRORS:
+        try:
+            r = httpx.get(url % norad, headers=UA, timeout=3, follow_redirects=True)
+            r.raise_for_status()
+            d = r.json()
+            if isinstance(d, list): d = d[0] if d else {}
+            l1, l2 = d.get("line1") or d.get("tle1"), d.get("line2") or d.get("tle2")
+            if not l1 or not l2 or int(l1[2:7]) != int(norad): continue
+            s = Satrec.twoline2rv(l1, l2)
+            if s.error: continue
+            ep = datetime(1949, 12, 31, tzinfo=timezone.utc) + timedelta(days=s.jdsatepoch + s.jdsatepochF - 2433281.5)
+            if ep.timestamp() < datetime.fromisoformat(old["EPOCH"]).replace(tzinfo=timezone.utc).timestamp(): continue  # older than ours
+            row = dict(old)
+            row.update({"EPOCH": ep.strftime("%Y-%m-%dT%H:%M:%S.%f"), "MEAN_MOTION": s.no_kozai * 1440 / (2 * math.pi),
+                        "ECCENTRICITY": s.ecco, "INCLINATION": math.degrees(s.inclo), "RA_OF_ASC_NODE": math.degrees(s.nodeo),
+                        "ARG_OF_PERICENTER": math.degrees(s.argpo), "MEAN_ANOMALY": math.degrees(s.mo), "BSTAR": s.bstar})
+            return row, s
+        except Exception as e:
+            print("tle mirror failed:", url % norad, e, flush=True)
+    return None, None
+
+
 class Catalog:
     def __init__(self, rows, fetched: str, source: str, snapshot: bool = False):
         self.rows, self.fetched, self.source, self.snapshot = rows, fetched, source, snapshot
@@ -91,20 +132,29 @@ class Catalog:
     def fresh(self, i):
         """While the bundled snapshot is served, fetch this one satellite's current elements from CelesTrak before
         using it (a single-satellite query is a separate request from the full download). Waits at most 8 s."""
+        global _one_down_until
         if not self.snapshot or os.environ.get("OVERHEAD_OFFLINE"): return
         norad = int(self.rows[i]["NORAD_CAT_ID"])
         if time.time() - self._fresh.get(norad, 0) < TTL_S: return
         self._fresh[norad] = time.time()
-        try:
-            r = httpx.get(CELESTRAK_ONE % norad, headers=UA, timeout=8)
-            r.raise_for_status()
-            row = r.json()[0]
-            s = Satrec(); omm.initialize(s, row)
-            self.rows[i], self.recs[i] = row, s
-            self._sky.pop(i, None)
-            self.refreshed += 1
-        except Exception as e:
-            print("celestrak single fetch failed:", norad, e, flush=True)
+        row = None
+        if time.time() >= _one_down_until:
+            try:
+                r = httpx.get(CELESTRAK_ONE % norad, headers=UA, timeout=3)
+                r.raise_for_status()
+                row = r.json()[0]
+                s = Satrec(); omm.initialize(s, row)
+            except Exception as e:
+                # CelesTrak does not answer from some hosts: use the mirrors for a while instead of waiting for it each time.
+                _one_down_until = time.time() + 900
+                print("celestrak single fetch failed:", norad, e, flush=True)
+                row = None
+        if row is None:
+            row, s = _tle_mirror(norad, self.rows[i])
+        if row is None: return
+        self.rows[i], self.recs[i] = row, s
+        self._sky.pop(i, None)
+        self.refreshed += 1
 
     def csv(self) -> str:
         out = ["# CelesTrak GP data, GROUP=active, fetched " + self.fetched + " from " + self.source]
@@ -170,6 +220,13 @@ def catalog() -> Catalog:
 # ---------- geometry helpers ----------
 COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 def compass(az): return COMPASS[int((az % 360) / 22.5 + 0.5) % 16]
+
+
+def _sel_name(norad):
+    """The selected satellite for the system prompt: NORAD id and name, so the agent need not search for it."""
+    if not norad: return "none"
+    i = catalog().by_norad.get(int(norad))
+    return "%d (%s)" % (int(norad), catalog().rows[i]["OBJECT_NAME"]) if i is not None else str(norad)
 
 
 class Ctx:
@@ -1056,6 +1113,7 @@ Rules:
 - For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
 - Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at its brightest visible moment beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
 - The eye limits assume a dark site. Whenever you call something visible at an estimated magnitude fainter than 4.5 (a number above 4.5), say it is faint and needs a dark sky away from city lights.
+- "What is <name>? Can I see it right now?" is the headset's look-to-ask question about the selected satellite: call get_state with the selected NORAD id only (it already gives sunlight, the eye's limit and the estimated magnitude at this moment) and do not search the catalogue for it. Say in a few words what it is, then yes or no with the estimated magnitude, elevation and direction, or why not.
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - For "is anything bright (or visible) at <a time>", call brightest_now with that time. If its visible_count is above 0 the answer is Yes: start with Yes and name the brightest with magnitude, elevation and direction. Never contradict brightest_now: a satellite it lists is up and visible at that moment, so never also say it is not passing then.
 - For "the brightest satellite tonight" (or this evening, or a night you name), besides brightest_now across the night, call next_passes with visible_only=true, days=1 and start at 17:00 local of that night for the ISS (25544) and for the Chinese space station CSS (48274). Compare every magnitude you got and name the brightest one with its time; a visible ISS or CSS pass that night is almost always the brightest.
@@ -1120,7 +1178,7 @@ def _with_list(question, ctx, answer):
 
 def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
     cat = catalog()
-    msgs = [{"role": "system", "content": SYSTEM.format(client=WEB_NOTE if ctx.client == "web" else "", name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), utc=ctx.t.utc_iso(), selected=ctx.selected or "none")}]
+    msgs = [{"role": "system", "content": SYSTEM.format(client=WEB_NOTE if ctx.client == "web" else "", name=ctx.name, lat=ctx.lat, lon=ctx.lon, tz=ctx.tz, local=ctx.local(ctx.t), utc=ctx.t.utc_iso(), selected=_sel_name(ctx.selected))}]
     for h in (history or [])[-4:]:
         msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
     msgs.append({"role": "user", "content": question[:600]})
@@ -1225,7 +1283,9 @@ def health():
     out = {"ok": True, "objects": len(c.rows), "fetched": c.fetched, "single_satellites_refreshed": c.refreshed if c.snapshot else None, "model": MODEL}
     if c.snapshot:
         out["note"] = ("CelesTrak allows one full download per 2-hour update; a freshly started machine inside that window serves the bundled snapshot. "
-                       "Every satellite the agent answers about is fetched fresh from CelesTrak first (single-satellite query), so answers use current elements.")
+                       "Every satellite the agent answers about is fetched fresh first (CelesTrak single-satellite query; when CelesTrak does not answer this host, "
+                       "the public TLE mirrors tle.ivanstanojevic.me or SatNOGS), so answers about a named satellite use current elements. "
+                       "Lists over the whole sky (what is overhead, what can I see) use the catalogue copy named in fetched.")
     return out
 
 
