@@ -33,6 +33,9 @@ object AgentClient {
         }.start()
     }
 
+    /** While the app runs, ping the agent backend every 4 minutes so it never cold-starts (about 10 s) under a question. */
+    fun keepWarm() { Thread { while (true) { warm(); Thread.sleep(240_000) } }.apply { isDaemon = true }.start() }
+
     suspend fun ask(question: String, obs: Observer, simMs: Long, selected: Int?, history: List<Pair<String, String>>): AgentReply =
         withContext(Dispatchers.IO) {
             val body = JSONObject()

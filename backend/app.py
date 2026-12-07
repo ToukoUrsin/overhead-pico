@@ -568,7 +568,7 @@ def _track(ctx, cat, i, p, n=24):
     return [[round(float(z), 1), round(float(e), 1)] for z, e in zip(az.degrees, alt.degrees)]
 
 
-def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: float = 10, limit: int = 5, visible_only: bool = False, start: str = ""):
+def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: float = 10, limit: int = 5, visible_only: bool = False, start: str = "", look_back: bool = False):
     i = cat.by_norad.get(int(norad))
     if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
     cat.fresh(i)
@@ -589,7 +589,11 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     thr = 10.0 if min_max_elevation_deg is None else max(0.0, float(min_max_elevation_deg))
     t0 = parse_local(ctx, start) if start else ctx.t
     if t0.tt < ctx.t.tt: t0 = ctx.t
-    ps = _passes(ctx, cat, i, t0, days, thr, limit, bool(visible_only))
+    if look_back:  # "when did it last pass": passes that rose in the window before now, most recent first
+        t0 = ctx.t - days
+        ps = [p for p in _passes(ctx, cat, i, t0, days, thr, 60, bool(visible_only)) if p["aos"].tt < ctx.t.tt][-limit:][::-1]
+    else:
+        ps = _passes(ctx, cat, i, t0, days, thr, limit, bool(visible_only))
     overhead_q = bool(re.search(r"right over|directly over|straight up|overhead|over my head", ctx.question or "", re.I)) and len(ps) > 1
     if overhead_q:  # the user wants the pass closest to the zenith: put it first, so pass_index 0 is the one to draw
         top = max(range(len(ps)), key=lambda k: ps[k]["max_el"])
@@ -1053,7 +1057,7 @@ TOOLS = {
     "get_state": (t_get_state, "Current (or given-time) position of one satellite via SGP4: subpoint, altitude, speed, sunlit, and elevation/azimuth from the observer. Also selects it on the globe.",
         {"norad": {"type": "integer"}, "offset_minutes": {"type": "number", "description": "minutes after the app clock"}, "time": {"type": "string", "description": "ISO local time of the observer without offset; default = app clock"}}, ["norad"]),
     "next_passes": (t_next_passes, "Upcoming passes of one satellite over the observer (Skyfield): rise/culmination/set in local time, max elevation, directions, naked-eye visibility. Says which elevation threshold it used and notes lower passes or an orbit that never rises here.",
-        {"norad": {"type": "integer"}, "days": {"type": "number", "description": "search window, up to 10"}, "min_max_elevation_deg": {"type": "number", "description": "only passes peaking above this elevation; default 10, 0 = every pass above the horizon"}, "limit": {"type": "integer"}, "visible_only": {"type": "boolean", "description": "only passes where the satellite is sunlit against a dark sky (naked-eye visible)"}, "start": {"type": "string", "description": "start of the search window, ISO local time of the observer without offset (e.g. tonight 18:00 -> 2026-12-05T18:00); default = app clock"}}, ["norad"]),
+        {"norad": {"type": "integer"}, "days": {"type": "number", "description": "search window, up to 10"}, "min_max_elevation_deg": {"type": "number", "description": "only passes peaking above this elevation; default 10, 0 = every pass above the horizon"}, "limit": {"type": "integer"}, "visible_only": {"type": "boolean", "description": "only passes where the satellite is sunlit against a dark sky (naked-eye visible)"}, "start": {"type": "string", "description": "start of the search window, ISO local time of the observer without offset (e.g. tonight 18:00 -> 2026-12-05T18:00); default = app clock"}, "look_back": {"type": "boolean", "description": "search the past instead: passes that rose in the `days` before now, most recent first (for 'when did it last pass')"}}, ["norad"]),
     "whats_overhead": (t_whats_overhead, "Every catalogued object above an elevation over the observer right now (or at a time): counts by group and the highest ones.",
         {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"}, "group": {"type": "string", "enum": [""] + GROUPS, "description": "only this group"},
          "offset_minutes": {"type": "number", "description": "minutes after the app clock (fast-forward, 'in 90 minutes')"}, "time": {"type": "string", "description": "ISO local time of the observer without offset; prefer offset_minutes for relative times"}}, []),
@@ -1095,7 +1099,9 @@ Rules:
 - Give set_observer coordinates exactly as the user wrote them, with their N/S/E/W letters.
 - For questions about passes over several days, or the brightest or best pass, start from next_passes' summary (how many passes, how many visible, the brightest), then list as_list.
 - When a pass is not visible, say why with its not_visible_because, and never also call that pass visible.
-- Passes with a positive starts_in_min are still to come: talk about them in the future tense ("passes at", "will be visible"), never "passed".
+- Passes with a positive starts_in_min are still to come: talk about them in the future tense ("passes at", "will be visible", "will be"), never "passed", "was" or "were".
+- For "when did it last pass", "the previous pass" or "how long ago": call next_passes with look_back=true (days=1, or more if none); the first pass it returns is the most recent one, already over (negative starts_in_min): say it in the past tense. Never give a future pass as the last one.
+- When next_passes returns no pass but a note about lower passes below the threshold, say there is no pass higher than that threshold (and give the lower ones if they matter); say a satellite never rises above the horizon only when the note says its orbit never rises there.
 - When you list passes, use next_passes' as_list text; give every pass in it.
 - For "is Starlink (or GPS, OneWeb, any group, or anything) visible tonight", brightest_now checks one moment only: call it three times with time set across the night (about 1.5 hours after sunset, around 22:00, and about 1.5 hours before sunrise, local) and give, for each moment you checked, how many of that group visible_by_group counts then (and how many more sunlit_but_too_faint_by_group counts), naming the brightest. Never state a count a tool did not return, and never answer a "tonight" question from a single check of right now.
 - "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.

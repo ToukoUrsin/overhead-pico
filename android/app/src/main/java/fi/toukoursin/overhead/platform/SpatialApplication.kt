@@ -8,6 +8,7 @@ class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         fi.toukoursin.overhead.orbit.Brightness.assets = assets
+        fi.toukoursin.overhead.app.AgentClient.keepWarm()
         launch(::mainApp)
     }
 }

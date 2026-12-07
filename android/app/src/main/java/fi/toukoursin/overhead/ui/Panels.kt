@@ -391,8 +391,8 @@ fun CeilSatTag(state: AppState) {
             modifier = Modifier.background(Ink.paper, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(sat.name, color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-            Text("Keep looking", color = Ink.soft, fontSize = 20.sp)
+            Text(sat.name, color = Ink.ink, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
+            Text("Keep looking", color = Ink.soft, fontSize = 24.sp)
         }
         return
     }
@@ -400,7 +400,7 @@ fun CeilSatTag(state: AppState) {
     val answer = state.tagAnswer?.takeIf { asked }
     val waiting = asked && state.asking
     Column(
-        modifier = Modifier.width(480.dp).background(Ink.paper, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
+        modifier = Modifier.width(580.dp).background(Ink.paper, RoundedCornerShape(22.dp)).padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.Start,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -409,8 +409,8 @@ fun CeilSatTag(state: AppState) {
                 Spacer(Modifier.width(14.dp))
             }
             Column {
-                Text(sat.name, color = Ink.ink, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-                if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 20.sp)
+                Text(sat.name, color = Ink.ink, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
+                if (live != null) Text(String.format(Locale.ROOT, "%,.0f km up · %.1f km/s", live.altKm, live.speedKmS), color = Ink.soft, fontSize = 24.sp)
             }
         }
         val dark = state.sunEl < -6
@@ -422,15 +422,15 @@ fun CeilSatTag(state: AppState) {
             state.selMag > 4.5 -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: faint, needs a dark sky", state.selMag)
             else -> String.format(Locale.ROOT, "Sunlit, about mag %.1f: you could see it", state.selMag)
         }
-        if (vis.isNotEmpty()) Text(vis, color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 20.sp, modifier = Modifier.padding(top = 2.dp))
+        if (vis.isNotEmpty()) Text(vis, color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 24.sp, modifier = Modifier.padding(top = 2.dp))
         when {
             answer != null -> {
                 Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(1.dp).background(Ink.line))
-                Text("Agent", color = Ink.accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
-                Text(answer, color = Ink.ink, fontSize = 24.sp, lineHeight = 31.sp, modifier = Modifier.padding(top = 2.dp))
+                Text("Agent", color = Ink.accent, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                Text(answer, color = Ink.ink, fontSize = 28.sp, lineHeight = 36.sp, modifier = Modifier.padding(top = 2.dp))
             }
-            waiting -> Text("Asking the agent…", color = Ink.accent, fontSize = 20.sp, modifier = Modifier.padding(top = 10.dp))
-            state.gazeAsk > 0f -> Text("Keep looking to ask the agent", color = Ink.soft, fontSize = 20.sp, modifier = Modifier.padding(top = 10.dp))
+            waiting -> Text("Asking the agent…", color = Ink.accent, fontSize = 24.sp, modifier = Modifier.padding(top = 10.dp))
+            state.gazeAsk > 0f -> Text("Keep looking to ask the agent", color = Ink.soft, fontSize = 24.sp, modifier = Modifier.padding(top = 10.dp))
         }
     }
 }

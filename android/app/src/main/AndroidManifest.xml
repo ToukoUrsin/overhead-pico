@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.picovr.permission.SPATIAL_DATA" />
+    <!-- merged in from a library; the app does not need it -->
+    <uses-permission android:name="android.permission.DUMP" tools:node="remove" />
 
     <application
         android:name=".platform.SpatialApplication"
