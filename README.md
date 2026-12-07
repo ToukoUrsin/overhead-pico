@@ -14,7 +14,7 @@ Every satellite above you, in your room. A mixed-reality app for PICO, built wit
 
 Website and live agent demo: https://hk-pico-space-program.fly.dev
 
-Demo video (88 s, real capture from the PICO emulator): linked on the Devpost page.
+Demo video (94 s, real capture from the PICO emulator): linked on the Devpost page.
 
 Built by Touko Ursin with AI coding agents (Claude Opus).
 
