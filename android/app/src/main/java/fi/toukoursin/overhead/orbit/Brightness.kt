@@ -58,6 +58,13 @@ object Brightness {
     /** Faintest magnitude the naked eye picks out for a given Sun elevation, or null in daylight and civil twilight. */
     fun limit(sunElDeg: Double): Double? = when { sunElDeg < -12 -> NAKED_EYE_MAG; sunElDeg < -6 -> 4.0; else -> null }
 
+    /** Magnitudes the atmosphere takes away at an elevation with sine [sinAlt], relative to the zenith (Kasten-Young airmass, 0.25 mag per airmass); the backend uses the same. */
+    fun extinction(sinAlt: Double): Double {
+        val h = Math.toDegrees(kotlin.math.asin(sinAlt.coerceIn(-1.0, 1.0))).coerceAtLeast(0.5)
+        val x = 1.0 / (sin(Math.toRadians(h)) + 0.50572 * Math.pow(h + 6.07995, -1.6364))
+        return 0.25 * (x - 1.0)
+    }
+
     /** Naked-eye limit under a dark suburban sky. */
     const val NAKED_EYE_MAG = 5.5
 }

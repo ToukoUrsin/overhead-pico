@@ -28,7 +28,7 @@
   "error_codes_agree": 481,
   "error_codes_disagree": 0,
   "worst_case": "20413 t=1844070.0",
-  "mean_propagate_us_jvm": 1.124169325432999
+  "mean_propagate_us_jvm": 1.017270738377393
  },
  "baseline_runs": [
   {
@@ -84,7 +84,9 @@
   "set_median_s": 0.017501413822174072,
   "set_max_s": 0.35952329635620117,
   "max_elevation_max_diff_deg": 0.014159696170423786,
-  "visibility_agree": 2384
+  "visibility_agree": 2384,
+  "sunlit_dark_sky_agree": 2828,
+  "sunlit_but_too_faint": 444
  },
  "agent_within_60_s": 10,
  "guess_answered": 7,
@@ -220,11 +222,47 @@
    ],
    "method": "95% interval, 2000 resamples of the test objects"
   },
+  "payloads_only": {
+   "rows": 160,
+   "objects": 34,
+   "model": {
+    "mae": 0.563,
+    "eye_accuracy": 0.9
+   },
+   "flat": {
+    "mae": 1.287,
+    "eye_accuracy": 0.456
+   },
+   "flat_oracle_m1000": 6.13,
+   "v1_eye_accuracy": 0.562,
+   "bootstrap": {
+    "mae_gain_vs_flat": [
+     0.452,
+     1.002
+    ],
+    "eye_accuracy_gain_vs_v1": [
+     0.162,
+     0.512
+    ]
+   },
+   "note": "no ISS or Tiangong in the test night; their m1000 comes from published values (eval/make_magnitudes.py)"
+  },
   "tle_epochs": "CelesTrak GP current at run time; measurements 2026-11-26",
   "source": "eval/data/MMT_SOURCES.md"
  },
  "eye_missed_new": 12,
  "brightness_measured_visible": 80,
  "brightness_mae_unseen_mag": 0.726,
- "eye_accuracy_unseen": 0.95
+ "eye_accuracy_unseen": 0.95,
+ "agent_open_questions": 30,
+ "agent_open_questions_passed": 27,
+ "agent_open_questions_note": "30 questions written by a fresh tester who saw only the task brief, asked to the deployed agent on 2026-12-06 and each checked against Skyfield on current CelesTrak elements (eval/open_questions.json).",
+ "payload_test_rows": 160,
+ "payload_test_objects": 34,
+ "payload_mae_mag": 0.563,
+ "payload_flat_mae_mag": 1.287,
+ "payload_eye_accuracy_new": 0.9,
+ "payload_eye_accuracy_v1": 0.562,
+ "pass_finder_sunlit_dark_sky_agree": 2828,
+ "pass_finder_sunlit_but_too_faint": 444
 }

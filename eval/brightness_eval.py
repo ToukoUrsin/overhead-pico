@@ -152,10 +152,34 @@ def main():
     for c in sorted({p["cls"] for p in pts}):
         q = [p for p in pts if p["cls"] == c]
         by_cls[c] = dict(n=len(q), mae=round(statistics.mean(abs(p["m1000"] + p["geo"] - p["mag"]) for p in q), 3))
+    # Payloads only (no rocket bodies or debris): the kind of object the app and agent talk about. The flat baseline is
+    # refitted on this subset so it stays the strongest constant guess.
+    pay = [p for p in pts if p["cls"] not in ("rocket_body", "debris")]
+    flat_p = statistics.median(p["mag"] - p["geo"] for p in pay)
+    def sc_sub(q, pred):
+        err = [pred(p) - p["mag"] for p in q]
+        acc = statistics.mean(1.0 if ((pred(p) <= EYE) == (p["mag"] <= EYE)) else 0.0 for p in q)
+        return dict(mae=round(statistics.mean(abs(x) for x in err), 3), eye_accuracy=round(acc, 3))
+    pobjs = sorted({p["norad"] for p in pay}); pby = {o: [p for p in pay if p["norad"] == o] for o in pobjs}
+    def pdiff(sample):
+        q = [p for o in sample for p in pby[o]]
+        mm = statistics.mean(abs(p["m1000"] + p["geo"] - p["mag"]) for p in q)
+        mf = statistics.mean(abs(flat_p + p["geo"] - p["mag"]) for p in q)
+        am = statistics.mean(1.0 if ((p["m1000"] + p["geo"] <= EYE) == (p["mag"] <= EYE)) else 0.0 for p in q)
+        av = statistics.mean(1.0 if ((p["lit"] and p["rng"] <= V1_RANGE) == (p["mag"] <= EYE)) else 0.0 for p in q)
+        return mf - mm, am - av
+    rnd2 = random.Random(11)
+    pbs = [pdiff([rnd2.choice(pobjs) for _ in pobjs]) for _ in range(2000)]
+    pci = lambda k: [round(sorted(b[k] for b in pbs)[50], 3), round(sorted(b[k] for b in pbs)[1949], 3)]
+    payloads = dict(rows=len(pay), objects=len(pobjs), model=sc_sub(pay, lambda p: p["m1000"] + p["geo"]),
+                    flat=sc_sub(pay, lambda p: flat_p + p["geo"]), flat_oracle_m1000=round(flat_p, 2),
+                    v1_eye_accuracy=round(statistics.mean(1.0 if ((p["lit"] and p["rng"] <= V1_RANGE) == (p["mag"] <= EYE)) else 0.0 for p in pay), 3),
+                    bootstrap={"mae_gain_vs_flat": pci(0), "eye_accuracy_gain_vs_v1": pci(1)},
+                    note="no ISS or Tiangong in the test night; their m1000 comes from published values (eval/make_magnitudes.py)")
     rep = dict(test_rows=len(pts), test_objects=len({p["norad"] for p in pts}), eye_limit=EYE,
                measured_visible=sum(truth), model=model, model_unseen=unseen_s, flat_oracle_m1000=round(flat, 2), flat=flat_s,
                v1=dict(eye_accuracy=round(v1_acc, 3), eye_fp=v1_fp, eye_fn=v1_fn, rule="sunlit and range <= 2000 km"),
-               geometry_sunlit=sum(1 for p in pts if p["lit"]), by_class=by_cls, bootstrap=bootstrap,
+               geometry_sunlit=sum(1 for p in pts if p["lit"]), by_class=by_cls, bootstrap=bootstrap, payloads_only=payloads,
                tle_epochs="CelesTrak GP current at run time; measurements 2026-11-26", source="eval/data/MMT_SOURCES.md")
     json.dump(rep, open(OUT, "w"), indent=1)
     print(json.dumps(rep, indent=1))

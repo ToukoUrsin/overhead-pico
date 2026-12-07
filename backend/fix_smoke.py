@@ -18,7 +18,7 @@ for name, lat, lon, tz in [("Tokyo", 35.6895, 139.69171, "Asia/Tokyo"), ("Beijin
     for norad in [48274, 25544]:
         res, s = app.t_next_passes(x, cat, norad, days=10, visible_only=True, limit=10)
         print("PASSES", name, norad, s)
-        for p in res["passes"]: print("   ", p["aos_local"], p["max_elevation_deg"], p.get("estimated_magnitude_at_peak"), p.get("visible_from_local"), p.get("visible_until_local"), p.get("visible_highest_elevation_deg"))
+        for p in res["passes"]: print("   ", p["aos_local"], p["max_elevation_deg"], p.get("estimated_magnitude_at_brightest"), p.get("in_earth_shadow_at_peak"), p.get("visible_from_local"), p.get("visible_until_local"), p.get("visible_highest_elevation_deg"))
 
 t = C("Toronto", 43.65, -79.38, "America/Toronto", "2026-12-07T00:00:00+00:00")
 res, s = app.t_brightest_now(t, cat); print("BRIGHT", s, json.dumps(res.get("visible_by_group")))
@@ -36,3 +36,11 @@ res, s = app.t_search_catalog(x, cat, query="astra 19.2E"); print("ASTRA", json.
 res, s = app.t_search_catalog(x, cat, query="geostationary"); print("GEO2", res["total_matches"])
 x = C("London", 51.5, -0.12, "Europe/London", "2026-12-06T22:30:00+00:00")
 res, s = app.t_next_passes(x, cat, 25544, days=10, min_max_elevation_deg=10, limit=10); print("SUMM", res.get("summary"))
+
+x = C("Inari", 68.9, 27.03, "Europe/Helsinki", "2026-12-19T12:00:00+00:00")
+res, s = app.t_next_passes(x, cat, 25544, days=3, min_max_elevation_deg=0, limit=10); print("INARI", res["as_list"])
+x = C("Seattle", 47.6062, -122.3321, "America/Los_Angeles", "2026-12-07T00:00:00+00:00")
+res, s = app.t_next_passes(x, cat, 48274, days=10, visible_only=True, limit=5); print("CSSSEA", res["as_list"])
+x = C("Helsinki", 60.17, 24.94, "Europe/Helsinki", "2026-12-06T20:00:00+00:00")
+res, s = app.t_brightest_now(x, cat); print("BRIGHTHEL", s, res.get("moment_checked"), json.dumps(res.get("brightest", [])[:2]))
+print("EXT", [round(app.extinction(e), 2) for e in (90, 30, 10, 5, 3)])

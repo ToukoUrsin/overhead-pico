@@ -109,6 +109,31 @@
   ],
   "method": "95% interval, 2000 resamples of the test objects"
  },
+ "payloads_only": {
+  "rows": 160,
+  "objects": 34,
+  "model": {
+   "mae": 0.563,
+   "eye_accuracy": 0.9
+  },
+  "flat": {
+   "mae": 1.287,
+   "eye_accuracy": 0.456
+  },
+  "flat_oracle_m1000": 6.13,
+  "v1_eye_accuracy": 0.562,
+  "bootstrap": {
+   "mae_gain_vs_flat": [
+    0.452,
+    1.002
+   ],
+   "eye_accuracy_gain_vs_v1": [
+    0.162,
+    0.512
+   ]
+  },
+  "note": "no ISS or Tiangong in the test night; their m1000 comes from published values (eval/make_magnitudes.py)"
+ },
  "tle_epochs": "CelesTrak GP current at run time; measurements 2026-11-26",
  "source": "eval/data/MMT_SOURCES.md"
 }

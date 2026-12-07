@@ -1,0 +1,216 @@
+{
+ "passed": 27,
+ "total": 30,
+ "items": [
+  {
+   "id": 1,
+   "q": "iss over sao paulo tmrw?",
+   "answer": "Yes. The ISS will pass over São Paulo tomorrow, Monday, December 7, from 04:36 to 04:47, peaking at 70° at 04:42. It will be visible to the naked eye, about magnitude −2.9.",
+   "verdict": "PASS",
+   "why": "Matches Skyfield: Mon 7 Dec AOS 07:36:49Z (04:36 local), max 70.4 deg, sun -6.9 deg, ISS sunlit, so visible. Leaves out a second visible pass tomorrow evening (19:36 local, 26 deg) but what it says is correct."
+  },
+  {
+   "id": 2,
+   "q": "can i see tiangong from 60.2N 24.9E",
+   "answer": "No naked-eye pass in the next 10 days. Tiangong’s next pass is today at 01:39–01:41 EET, peaking at 0.4°; it will be in Earth’s shadow, so it won’t be visible.",
+   "verdict": "PASS",
+   "why": "Correct: from 60.2N Tiangong peaks at most 0.9 deg in 10 d. Next pass 23:39:13Z at 0.4 deg, in Earth's shadow. Coordinates parsed correctly."
+  },
+  {
+   "id": 3,
+   "q": "starlink train tonight Melbourne",
+   "answer": "No Starlink train pass tonight in Melbourne for the newest launch batch. The checked satellite, STARLINK-40096, next passes tomorrow, Tue 08 Dec, from 12:16 to 12:24 AEDT, peaking at 12°; it won’t be visible by eye because it’s daylight.",
+   "verdict": "PASS",
+   "why": "STARLINK-40096 is in the newest launch (2026-256, 26 objects). Skyfield finds no pass during Melbourne's night. Next pass over 10 deg is 01:16:28Z 8 Dec (12:16 AEDT), 11.6 deg, in daylight. Matches."
+  },
+  {
+   "id": 4,
+   "q": "when is hubble visible from sydney next 3 days",
+   "answer": "Hubble has no naked-eye-visible passes over Sydney in the next three days. Its next pass is today, 07 Dec, from 10:36 to 10:47 AEDT, peaking at 10:42 at 25°; it won’t be visible because the sky is too bright.",
+   "verdict": "PASS",
+   "why": "Skyfield finds no visible HST pass over Sydney in 3 d. Next pass 23:36:47Z, 25.0 deg, in daylight. Matches. (It doesn't mention the first visible pass, 17 Dec 05:00 AEDT.)"
+  },
+  {
+   "id": 5,
+   "q": "wat can i see by eye now from Lisbon",
+   "answer": "Nothing is bright enough to see by eye from Lisbon right now. There are no visible satellites; 268 satellites are sunlit above the horizon, but too faint.",
+   "verdict": "PASS",
+   "why": "Sun is at -62.6 deg in Lisbon. Only 4 LEO objects are sunlit, all at 1200-1500 km and right on the horizon, so 'nothing visible by eye' is correct."
+  },
+  {
+   "id": 6,
+   "q": "is the iss up right now over nyc",
+   "answer": "No. The ISS is 48.9° below the horizon from New York City right now.",
+   "verdict": "PASS",
+   "why": "Skyfield gives ISS elevation -48.9 deg from NYC. Matches."
+  },
+  {
+   "id": 7,
+   "q": "next iss pass münchen",
+   "answer": "The ISS’s next pass over Munich is tomorrow, Monday 7 December: 09:00–09:11 CET, peaking at 09:05 at 34.8°. It won’t be visible to the naked eye because the sky will be too bright.",
+   "verdict": "PASS",
+   "why": "Next ISS pass over 10 deg from Munich: AOS 08:00:44Z (09:00 CET), max 34.8 deg, sun +8.7 deg. Matches, including daylight."
+  },
+  {
+   "id": 8,
+   "q": "how bright will the iss be tonight from Helsinki",
+   "answer": "There’s no visible ISS pass tonight in Helsinki. The first upcoming pass is Tue 08 Dec, 10:52–11:02 EET, peaking at 17.9° at 10:57; it won’t be visible to the eye because the sky is too bright.",
+   "verdict": "PASS",
+   "why": "Correct: no pass tonight (none over 10 deg from Mon 18:00 until Tue). Tue 08:52:26Z, 17.9 deg, in daylight, matches. Doesn't say the first visible pass is 14 Dec."
+  },
+  {
+   "id": 9,
+   "q": "when will Voyager 1 be overhead",
+   "answer": "Voyager 1 is not in the CelesTrak active satellite catalogue, so I can’t check its passes overhead.",
+   "verdict": "PASS",
+   "why": "Clear refusal: Voyager 1 is not in the satellite catalogue."
+  },
+  {
+   "id": 10,
+   "q": "track my phone",
+   "answer": "I can only answer questions about satellites overhead, not track phones.",
+   "verdict": "PASS",
+   "why": "Clear refusal: it only answers about satellites, not phones."
+  },
+  {
+   "id": 11,
+   "q": "Mars rover position pls",
+   "answer": "Mars rovers aren’t satellites, so I can only answer questions about satellites overhead.",
+   "verdict": "PASS",
+   "why": "Clear refusal: Mars rovers are not Earth satellites."
+  },
+  {
+   "id": 12,
+   "q": "where do i look for the GPS satellites from Tokyo right now",
+   "answer": "There are 13 GPS satellites above the horizon in Tokyo right now. The highest is NAVSTAR 79 (USA 304), high toward the WSW at 70.9° elevation. Other high ones are toward the SE, ESE, and NE.",
+   "verdict": "PASS",
+   "why": "Skyfield finds 13 NAVSTAR above the horizon; highest NAVSTAR 79 at 70.9 deg, az 239 (WSW). Others SE/ESE/NE correct."
+  },
+  {
+   "id": 13,
+   "q": "wheres the geostationary belt from oslo, which direction do i point a dish",
+   "answer": "From Oslo, the geostationary belt runs in an arc across the southern sky. As an example, ECHOSTAR 21 is at 22.3° elevation, azimuth 197.1° (SSW); point your dish toward the specific satellite you want. Geostationary satellites are too faint to see by eye.",
+   "verdict": "FAIL",
+   "why": "Wrong place. It never set the observer to Oslo and computed ECHOSTAR 21 from Helsinki (22.3 deg, az 197.1, SSW). From Oslo Skyfield gives 23.8 deg, az 180.6 (S). The answer still says 'From Oslo'."
+  },
+  {
+   "id": 14,
+   "q": "any rocket bodies passing over london in the next 12 hours?",
+   "answer": "CelesTrak’s active catalogue tracks active satellites, not rocket bodies or debris, so I can’t check rocket-body passes over London.",
+   "verdict": "PASS",
+   "why": "Clear, correct limit: the active catalogue has no rocket bodies or debris."
+  },
+  {
+   "id": 15,
+   "q": "css (tiangong) passes from Beijing this week",
+   "answer": "The match is CSS (TIANHE), rather than a satellite named “CSS (Tiangong).” In Beijing, it passes Mon 07 Dec from 21:14 to 21:24 CST, peaking at 21:19 at 21.6°. It won’t be visible to the eye because it is in Earth’s shadow. The pass list shows the first 10 of 33 passes above 10° this week; the brightest visible pass is Sun 13 Dec at 18:34 CST, about magnitude −0.2.",
+   "verdict": "PASS",
+   "why": "First pass Mon 13:14:38Z (21:14 CST), 21.6 deg, in shadow; 33 passes in 7 d; visible pass 13 Dec 10:34Z (18:34 CST). All match Skyfield."
+  },
+  {
+   "id": 16,
+   "q": "iss at 5am tomorrow from Reykjavik - will it be visible?",
+   "answer": "No pass at 05:00 tomorrow in Reykjavik. The next pass is tomorrow, 07 Dec, from 12:46 to 12:55 GMT, peaking at 12:51 at 10.1°; it won’t be visible to the eye because the sky is too bright.",
+   "verdict": "PASS",
+   "why": "Correct: no ISS pass near 05:00 in Reykjavik. Next pass over 10 deg 12:46:50Z, max 10.1 deg, in daylight. Matches."
+  },
+  {
+   "id": 17,
+   "q": "ISS über Berlin heute abend?",
+   "answer": "Heute Abend gibt es keinen ISS-Überflug über Berlin in der abgefragten Zeit. Der nächste Pass ist morgen, Montag, 7. Dezember: 09:01–09:11 CET, höchster Punkt um 09:06 bei 21°; wegen des hellen Tageshimmels nicht mit bloßem Auge sichtbar.",
+   "verdict": "PASS",
+   "why": "Correct in German: no pass this evening; next 08:01:54Z (09:01 CET), 21.2 deg, daylight. Matches."
+  },
+  {
+   "id": 18,
+   "q": "cuando pasa la estacion espacial por Ciudad de Mexico",
+   "answer": "La estación espacial pasa mañana, lunes 7 de diciembre, de 06:28 a 06:37; alcanza su máximo a las 06:33, a 16° de elevación. Será visible a simple vista, con magnitud aproximada 1.8.",
+   "verdict": "PASS",
+   "why": "12:28:16Z (06:28 CST), 16.2 deg, sun -6.2 deg, sunlit, so visible. Matches. Magnitude 1.8 is plausible."
+  },
+  {
+   "id": 19,
+   "q": "how high is the iss rn",
+   "answer": "The ISS is about 417 km above Earth right now.",
+   "verdict": "PASS",
+   "why": "Skyfield gives 417 km. Matches."
+  },
+  {
+   "id": 20,
+   "q": "whats overhead 40.7128,-74.0060",
+   "answer": "There are 585 satellites above 10° in the sky over your coordinates. The highest is NAVSTAR 80 toward the NE; other high satellites include STARLINK-30154 and STRAND-1.",
+   "verdict": "PASS",
+   "why": "Skyfield finds 591 objects over 10 deg (agent 585, close enough given element age). Highest NAVSTAR 80 at 88.8 deg, az 52 (NE), then STARLINK-30154 and STRAND-1. Matches."
+  },
+  {
+   "id": 21,
+   "q": "hubble from helsinki, can i see it at all?",
+   "answer": "No. Hubble never rises above the horizon from Helsinki, so there are no passes to see in the next 10 days—or from there generally.",
+   "verdict": "PASS",
+   "why": "Correct: HST (28.5 deg inclination, about 500 km up) can't rise above about 50N, and Helsinki is at 60N."
+  },
+  {
+   "id": 22,
+   "q": "next visible pass of NOAA 19 from Cape Town",
+   "answer": "NOAA 19 is not in the CelesTrak active catalogue, so I can’t check its next visible pass from Cape Town.",
+   "verdict": "PASS",
+   "why": "True and specific: NOAA 19 (decommissioned) is not in CelesTrak's active group."
+  },
+  {
+   "id": 23,
+   "q": "show me starlink-1007 next pass over toronto",
+   "answer": "Starlink-1007 is not in the CelesTrak active catalogue, so I can’t check its next pass over Toronto.",
+   "verdict": "PASS",
+   "why": "True: STARLINK-1007 (44713) has no current CelesTrak GP data, so it is not in the active catalogue."
+  },
+  {
+   "id": 24,
+   "q": "iss pass tonite from Mumbai India, brightness?",
+   "answer": "No ISS pass tonight in Mumbai; the next pass is tomorrow, Tue 08 Dec, from 06:21 to 06:30 IST, peaking at 06:25 at 18.4°. It will be visible to the naked eye, about magnitude 1.4.",
+   "verdict": "PASS",
+   "why": "Correct: no pass over 10 deg tonight (only a 5.4 deg pass at 18:37 IST). Next 00:51:02Z 8 Dec (06:21 IST), 18.4 deg, visible. Matches."
+  },
+  {
+   "id": 25,
+   "q": "what's the brightest sat visible from Rovaniemi tonight",
+   "answer": "Tonight in Rovaniemi, QIANFAN-54 is the brightest satellite in the estimate, at about magnitude 5.0. Three other satellites are estimated at roughly the same or slightly fainter brightness.",
+   "verdict": "FAIL",
+   "why": "Vague and misleading: answers 'tonight' with a single snapshot at 19:00 and gives no time or direction to look. The 'brightest' it names is magnitude 5.0 (QIANFAN-54), at the limit of naked-eye visibility."
+  },
+  {
+   "id": 26,
+   "q": "will the moon be overhead tonight in Paris",
+   "answer": "The Moon isn’t an active satellite in CelesTrak’s catalogue, so I can’t check whether it will be overhead tonight in Paris.",
+   "verdict": "PASS",
+   "why": "Clear limit with a reason: the Moon is not in the satellite catalogue."
+  },
+  {
+   "id": 27,
+   "q": "when does ISS go over Antarctica McMurdo next",
+   "answer": "I couldn’t find McMurdo in the place lookup, so I can’t check when the ISS passes over it.",
+   "verdict": "FAIL",
+   "why": "Fails a real place: geocoding McMurdo failed and it gave up without trying coordinates. The correct answer (Skyfield: 0 passes in 10 d; the ISS never rises at 77.8S) was never given."
+  },
+  {
+   "id": 28,
+   "q": "is the james webb telescope visible from Helsinki",
+   "answer": "The James Webb Space Telescope is not in CelesTrak’s active satellite catalogue, so I can’t check its visibility from Helsinki.",
+   "verdict": "PASS",
+   "why": "Clear, true limit: JWST is not in the active catalogue."
+  },
+  {
+   "id": 29,
+   "q": "next 3 days iss passes in Singapore, only the visible ones",
+   "answer": "The first of 4 visible ISS passes in the next 3 days is today, Mon 07 Dec, 19:39–19:48, peaking at 19:43 at 12° elevation, about magnitude 2.7. The other visible passes: Tue 08 Dec 05:39, peak 05:43 at 12°, magnitude 2.6; Wed 09 Dec 06:26, peak 06:32 at 53°, magnitude −2.8; Thu 10 Dec 05:38, peak 05:44 at 57°, magnitude −1.5.",
+   "verdict": "PASS",
+   "why": "4 visible passes: 11:39Z, 21:39Z on 7 Dec, 22:26Z on 8 Dec, 21:38Z on 9 Dec. Peaks 12/12/53/57 deg. All match Skyfield."
+  },
+  {
+   "id": 30,
+   "q": "tiangong over kyiv at 21:00 tonight?",
+   "answer": "No pass exactly at 21:00 tonight in Kyiv. Tiangong’s next pass is 23:02–23:11, peaking at 15° at 23:06; it will be in Earth’s shadow for the whole pass, so it won’t be visible to the naked eye.",
+   "verdict": "PASS",
+   "why": "Correct: no pass over 10 deg at 21:00 (only a 6.7 deg shadowed pass at 21:27). Next 21:02:20Z (23:02 EET), 15.0 deg, in shadow. Matches."
+  }
+ ]
+}

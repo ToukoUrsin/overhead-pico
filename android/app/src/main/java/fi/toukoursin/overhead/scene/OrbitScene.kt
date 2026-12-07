@@ -191,7 +191,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             ring[i * 3] = (sin(a) * SKY_RADIUS_M).toFloat(); ring[i * 3 + 1] = -0.25f; ring[i * 3 + 2] = (-cos(a) * SKY_RADIUS_M).toFloat()
         }
         horizon.update(ring, 96)
-        sky.addChild(ModelEntity(horizon.mesh, unlit(1f, 1f, 1f, 0.5f, BlendingMode.TRANSPARENT)))
+        sky.addChild(ModelEntity(horizon.mesh, unlit(1f, 1f, 1f, 0.14f, BlendingMode.TRANSPARENT)))
         arc = Meshes.Ribbon("pass-arc", 96)
         arcEntity = ModelEntity(arc.mesh, unlit(1f, 0.78f, 0.3f, 0.85f, BlendingMode.TRANSPARENT))
         sky.addChild(arcEntity)
@@ -325,6 +325,15 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val t = r.bestTable(headPos, f.x, f.z) ?: return false
         seatOnTable(t.c[0], t.c[1], t.c[2])
         return true
+    }
+
+    /** Room-mode pass tags (rise, highest, set), sky-local, so they can turn with the user's view. */
+    private val labelAt = arrayOfNulls<FloatArray>(3)
+
+    /** Re-turns the pass tags on the room to the way the user now faces (main thread, each gaze tick). */
+    fun refaceLabels() {
+        if (skyRoom.room == null) return
+        for (k in 0..2) { val a = labelAt[k] ?: continue; passLabels.getOrNull(k)?.turn(skyRoom.facing(a[0], a[1], a[2])) }
     }
 
     /** Horizon ring and compass tags on the walls at eye level (or on the dome when there is no room). */
@@ -478,6 +487,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
                     // On the room: hang the tag just in front of the arc, tilted to face the user.
                     val x = p[idx * 3] * 0.85f; val y = p[idx * 3 + 1] * 0.85f - 0.12f; val z = p[idx * 3 + 2] * 0.85f
                     e.place(Vector3(x, y, z)); e.turn(skyRoom.facing(x, y, z))
+                    labelAt[k] = floatArrayOf(x, y, z)
                     if (k == 1) skyRoom.tcaAt = floatArrayOf(x, y, z)
                     continue
                 }

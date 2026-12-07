@@ -353,6 +353,7 @@ fun OverheadStage() {
             }
             if (sc.ceil.enabled) {
                 val g = gw?.let { w -> val o = sc.skyRoom.worldToLocal(w[0], w[1], w[2]); val f = sc.skyRoom.worldToLocal(w[0] + w[3], w[1] + w[4], w[2] + w[5]); floatArrayOf(o.x, o.y, o.z, f.x - o.x, f.y - o.y, f.z - o.z) }
+                if (g != null && g[3] * g[3] + g[5] * g[5] > 1e-6f) { sc.skyRoom.viewYaw = kotlin.math.atan2(-g[3], -g[5]); sc.refaceLabels() }
                 sc.skyRoom.followSel = state.skyPass != null
                 val n = g?.let { sc.skyRoom.satAt(it) } ?: -1
                 if (n < 0 || n != satN) { satN = n; satSince = now }

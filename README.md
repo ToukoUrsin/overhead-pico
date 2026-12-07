@@ -2,29 +2,32 @@
 
 Every satellite above you, in your room. A mixed-reality app for PICO, built with the PICO Spatial SDK (Kotlin).
 
+**New in v2.0.0: Sky Ceiling.** PICO scene understanding finds your ceiling and walls, and Overhead opens them onto the real sky above you: 1,627 bright stars with constellation lines, and every sunlit satellite where its true direction from your head meets the ceiling. Ask for a pass and it is drawn across the ceiling; replay it and the station crosses overhead. Look at it and its tag says whether your eye could see it, from a brightness model tested on real telescope measurements.
+
 - A globe of every active satellite in the CelesTrak catalogue (about 17,000 objects) sits in front of you, propagated on the device with a Kotlin port of SGP4.
 - Ask a question ("When can I see the ISS from here?"). An AI agent answers using real orbital tools (catalogue search, SGP4 state, Skyfield pass prediction, what is overhead, geocoding), and its tool calls drive the scene: it selects satellites, filters groups, moves the clock and draws the pass.
-- "Naked-eye visible" means the satellite is sunlit while the observer's sky is dark (Sun below −6°) and it is within 2,000 km at its highest point; farther satellites (navigation, geostationary) are marked as too faint to see without a telescope. This is a geometric test, not a brightness model.
+- **Sky Ceiling (v2.0.0).** The app asks PICO scene understanding for the room's planes (in the emulator's livingroom preset it gets the CEILING, WALLs, TABLE, CURTAINs and more) and draws the sky on them: Yale Bright Star Catalogue stars down to magnitude 5 with constellation lines, sunlit satellites as bright dots and the rest as faint ones, each placed where its real direction from your head meets the ceiling (or a wall, for low ones). Positions come from the same on-device SGP4 run as the globe. A pass the agent finds is drawn across the ceiling with its highest point marked; "Turn around" points you at it, and replay moves the satellite along it. Looking at a dot names it; while a pass is drawn, the tag follows that satellite and says "Sunlit, about mag −2.5: you could see it" or why you could not. "Set north from a wall" lines the sky up with a detected wall.
+- **Naked-eye visible** (v2.0.0) means: at some point of the pass the satellite is sunlit, the observer's Sun is below −6°, and its estimated magnitude is brighter than the eye's limit for that sky (5.5 once the Sun is 12° down, 4.0 in nautical twilight). The magnitude is m = m1000 + 5 log10(range / 1000 km) − 2.5 log10 F(phase), F = (π − a) cos a + sin a. m1000 comes, in order, from the object's own Mini-MegaTORTORA measurements taken before the test night, a class median fitted on those, published Starlink and OneWeb photometry (Mallama et al.), or the SATCAT radar cross-section. Near the horizon the atmosphere dims it further (Kasten–Young air mass, 0.25 mag per air mass, zero at the zenith), and nothing below 5° counts as visible. When nothing is bright enough, the agent says so and how many sunlit satellites are up but too faint. (v1.2 used a geometric rule: sunlit, dark sky and closer than 2,000 km.)
 - The pass is drawn as an arc on a sky dome around you with rise, highest point and set labels, and a spatial sound plays along it on replay. Face north and tap "Set north" to line the arc up with the real sky. The headset recomputes the pass with its own SGP4 and pass finder, from the same orbital elements the agent used, and shows how far apart the two answers are.
 
 Website and live agent demo: https://hk-pico-space-program.fly.dev
 
-Demo video (88 s, real capture from the PICO emulator): https://youtu.be/fe2vN03_CD0
+Demo video (88 s, real capture from the PICO emulator): linked on the Devpost page.
 
 Built by Touko Ursin with AI agents (Claude).
 
 ## Try it in the PICO emulator
 
-1. Install the official PICO emulator 6.3 and start it.
-2. Download `overhead-v1.2.0.apk` from the [latest release](https://github.com/ToukoUrsin/overhead-pico/releases/latest).
+1. Install the official PICO emulator 6.3, pick a room with a ceiling (`pico-cli emulator config set background livingroom_night`) and start it.
+2. Download `overhead-v2.0.0.apk` from the [v2.0.0 release](https://github.com/ToukoUrsin/overhead-pico/releases/tag/v2.0.0). (The version first submitted, v1.2.0, stays at its own release.)
 3. Install and launch it:
    ```
-   pico-cli app install overhead-v1.2.0.apk
+   pico-cli app install overhead-v2.0.0.apk
    pico-cli app launch fi.toukoursin.overhead
    ```
-   (`adb install overhead-v1.2.0.apk` works too.)
-4. The globe and panels appear in front of you. Tap "When can I see the ISS from here?" in the left panel. The answer, the agent's tool calls and the selected satellite appear in the panels; the next naked-eye pass is drawn on the sky around you, and an arrow above the globe says which way to turn to find it.
-5. Other things to try: "Show me every GPS satellite", "What is overhead right now?", "Fast-forward 90 minutes", the time pills (−1 h, Now, +1 h, ×60, ×600), tapping a pass in the right panel, "Replay pass", "Set north", and tapping a highlighted satellite on the globe. "On my table" asks for spatial-data permission and seats the globe on a detected table (on a headset; the emulator has no tables).
+   (`adb install overhead-v2.0.0.apk` works too.)
+4. The globe and panels appear in front of you; look up and the ceiling shows the sky over the observer right now. Tap "When can I see the ISS from here?" in the left panel. The answer, the agent's tool calls and the selected satellite appear in the panels; the next naked-eye pass is drawn on the sky around you, and an arrow above the globe says which way to turn to find it.
+5. Other things to try: "When does the ISS go right over Seattle where I can see it?" (then "Turn around", look up and tap "Replay pass"), "What can I see by eye right now?", "Show me every GPS satellite", "What is overhead right now?", "Fast-forward 90 minutes", the time pills (−1 h, Now, +1 h, ×60, ×600), tapping a pass in the right panel, "Replay pass", "Set north", and tapping a highlighted satellite on the globe. "On my table" asks for spatial-data permission and seats the globe on a detected table (the emulator's livingroom rooms have a coffee table).
 
 The app needs internet for the agent and for a fresh catalogue. It takes the catalogue from the backend; when the backend only has its snapshot, the headset downloads CelesTrak's catalogue itself and keeps it for 2 hours. Without internet, the globe still works from the catalogue snapshot bundled in the APK. The "Checked on this headset" panel says how old the orbits are. The observer defaults to Helsinki; ask "Show me the sky over Tokyo" to move it. North is the direction you faced when the app started (the headset has no compass); face true north and tap "Set north" on the pass card to align the sky.
 
@@ -35,7 +38,7 @@ The app needs internet for the agent and for a fresh catalogue. It takes the cat
   - `scene/`: textured Earth, a point cloud of all satellites updated twice a second, orbit lines, the sky dome and pass arc.
   - `content/OverheadStage.kt` and `ui/Panels.kt`: the spatial layout, panels, gestures and the agent actions.
 - `backend/`: FastAPI service on Fly.io. It caches the CelesTrak GP catalogue (2 h, respecting CelesTrak's update cadence; a freshly restarted machine that CelesTrak turns away within the same cycle serves the bundled snapshot and fetches current elements for each satellite the agent works with before answering; `/api/health` says which), runs the agent loop with Skyfield and python-sgp4 tools, and serves the website. The LLM key stays on the server.
-- `eval/`: the measurements below.
+- `eval/`: the measurements below. `eval/brightness_eval.py` scores the brightness model; `eval/data/MMT_SOURCES.md` says where every test magnitude came from and how the rows were picked.
 
 ### Build
 
@@ -61,14 +64,17 @@ RELAY_TOKEN=... RELAY_BASE_URL=https://your-openai-compatible-endpoint/v1 AGENT_
 From `numbers.json` (see `eval/`):
 
 - On-device SGP4 vs the python-sgp4 reference: largest position difference 35 µm over 17,071 test points from 283 satellites.
-- On-device pass finder vs Skyfield: 2,828 of 2,831 reference passes matched (none missed that peak above 1°), rise time median 0.02 s, largest 0.28 s, over 40 satellites and 6 cities for 2 days (`android/tools/gen_pass_vectors.py`, `PassesReferenceTest`).
+- On-device pass finder vs Skyfield: 2,828 of 2,831 reference passes matched (none missed that peak above 1°), rise time median 0.02 s, largest 0.28 s, over 40 satellites and 6 cities for 2 days (`android/tools/gen_pass_vectors.py`, `PassesReferenceTest`). Its "sunlit in a dark sky" flag agrees with Skyfield's on all 2,828 matched passes; 444 of them are sunlit but estimated too faint to see, so v2.0.0's "visible" (which adds brightness) differs from the plain geometric flag on exactly those.
 - Agent pass rise times vs a separate Skyfield run: median 0.28 s, largest 0.41 s, over 10 questions (ISS, Tianhe and Hubble over Helsinki, Tokyo, New York and Sydney). The agent's own pass tool is Skyfield, so this measures that the agent reports its tools' numbers faithfully instead of inventing them; the baseline below shows what happens without tools.
 - The same model without tools, told to give its best single estimate: a rise time for 7 of the 10 questions, off by a median 4.4 h (264 min), none within 5 min. Asked plainly without tools it gave a time in 1 of 40 tries over 4 runs (all runs are kept in numbers.json).
+
+- Brightness (v2.0.0), on a held-out test set: 260 apparent magnitudes of 54 objects measured by the Mini-MegaTORTORA camera on 26 Nov 2026, picked mechanically before any model was run, from a night the model's measured values do not include. Mean absolute error 0.51 mag, against 1.40 mag for the strongest one-number baseline (one m1000 for every object, fitted on the test set itself). The naked-eye call (brighter than 5.5) is right for 92.7% of rows, against 68.5% for v1.2's 2,000 km rule (82 false "visible" calls, now 7) and 63.5% for the flat baseline. 95% bootstrap intervals over the test objects: error gain over flat 0.61 to 1.18 mag; accuracy gain over v1.2 12.1 to 37.1 points. With every test object's own measurements removed (objects it has never measured): 0.73 mag, eye call right 95%. Satellites only (rocket bodies and debris left out, flat baseline refitted on that subset): 160 rows of 34 objects, 0.56 mag against 1.29, eye call right 90% against 56% for v1.2, 95% intervals of the gains 0.45 to 1.00 mag and 16 to 51 points. The measured magnitudes are compared without the extinction term the app adds near the horizon. Limits: one site, one night; the test set has no ISS or Tiangong (their brightness comes from MMT's all-time ISS median and a literature value).
+- Open questions: a fresh tester who saw only the task brief wrote 30 questions of their own (other cities, languages, coordinates, Starlink trains, geostationary dishes, "tonight") and checked the live agent's answers against Skyfield: 27 of 30 right (`eval/open_questions.json`, failures included).
 
 ## AI use
 
 - In the app: the agent runs a tool-calling loop on an OpenAI-compatible model (gpt-6-luna). It may only state numbers its tools returned; every step is shown in plain words in the "How the agent found it" panel.
-- Building it: the code, assets pipeline, tests and website were written by Touko Ursin with AI coding agents (Claude).
+- Building it: the code, assets pipeline, tests and website were written by Touko Ursin with AI coding agents (Claude). The agents also drove the PICO emulator through pico-cli (install, camera moves, screen recordings) to check every build, and a separate agent that saw only the task brief wrote the open-question test.
 
 ## Licence
 

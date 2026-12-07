@@ -30,7 +30,7 @@ class PassesReferenceTest {
             }
         }
         val dAos = ArrayList<Double>(); val dTca = ArrayList<Double>(); val dLos = ArrayList<Double>(); val dEl = ArrayList<Double>()
-        var refN = 0; var matched = 0; var missed = 0; var missedAbove1 = 0; var extra = 0; var visAgree = 0
+        var refN = 0; var matched = 0; var missed = 0; var missedAbove1 = 0; var extra = 0; var visAgree = 0; var geomAgree = 0; var tooFaint = 0
         for ((rec, refs) in sats) {
             for ((city, list) in refs.groupBy { it.city }) {
                 val r0 = list.first()
@@ -44,6 +44,7 @@ class PassesReferenceTest {
                     val p = mine[k]
                     dAos.add(abs(p.aosJd - r.aos) * 86400); dTca.add(abs(p.tcaJd - r.tca) * 86400); dLos.add(abs(p.losJd - r.los) * 86400)
                     dEl.add(abs(p.maxElDeg - r.maxEl)); if (p.visible == r.vis) visAgree++
+                    if (p.sunlitInDarkSky == r.vis) geomAgree++; if (p.sunlitInDarkSky && !p.visible) tooFaint++
                 }
                 extra += mine.size - used.size
             }
@@ -59,7 +60,9 @@ class PassesReferenceTest {
             append("  \"culmination_median_s\": ${med(dTca)},\n  \"culmination_max_s\": ${dTca.maxOrNull() ?: 0.0},\n")
             append("  \"set_median_s\": ${med(dLos)},\n  \"set_max_s\": ${dLos.maxOrNull() ?: 0.0},\n")
             append("  \"max_elevation_max_diff_deg\": ${dEl.maxOrNull() ?: 0.0},\n")
-            append("  \"visibility_agree\": $visAgree\n")
+            append("  \"visibility_agree\": $visAgree,\n")
+            append("  \"sunlit_dark_sky_agree\": $geomAgree,\n")
+            append("  \"sunlit_but_too_faint\": $tooFaint\n")
             append("}\n")
         }
         println(json)

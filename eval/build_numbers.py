@@ -16,6 +16,8 @@ if os.path.exists(p("android", "out", "passes-report.json")):
                  "pass_finder_satellites": pr["satellites"], "pass_finder_cities": pr["cities"], "pass_finder_days": pr["days"],
                  "pass_finder_rise_median_s": round(pr["rise_median_s"], 3), "pass_finder_rise_max_s": round(pr["rise_max_s"], 3),
                  "pass_finder_max_elevation_diff_deg": round(pr["max_elevation_max_diff_deg"], 3), "pass_finder_report": pr})
+    if "sunlit_dark_sky_agree" in pr:
+        nums.update({"pass_finder_sunlit_dark_sky_agree": pr["sunlit_dark_sky_agree"], "pass_finder_sunlit_but_too_faint": pr["sunlit_but_too_faint"]})
 r = json.load(open(p("eval", "results.json")))
 # Earlier baseline (no-tools) runs are kept and pooled, so a lucky or unlucky run is not cherry-picked.
 prior = json.load(open(p("eval", "baseline_prior.json"))) if os.path.exists(p("eval", "baseline_prior.json")) else []
@@ -46,6 +48,12 @@ if os.path.exists(p("eval", "brightness_report.json")):
                  "brightness_measured_visible": b["measured_visible"],
                  "brightness_mae_unseen_mag": (b.get("model_unseen") or {}).get("mae"),
                  "eye_accuracy_unseen": (b.get("model_unseen") or {}).get("eye_accuracy"),
+                 "payload_test_rows": (b.get("payloads_only") or {}).get("rows"),
+                 "payload_test_objects": (b.get("payloads_only") or {}).get("objects"),
+                 "payload_mae_mag": ((b.get("payloads_only") or {}).get("model") or {}).get("mae"),
+                 "payload_flat_mae_mag": ((b.get("payloads_only") or {}).get("flat") or {}).get("mae"),
+                 "payload_eye_accuracy_new": ((b.get("payloads_only") or {}).get("model") or {}).get("eye_accuracy"),
+                 "payload_eye_accuracy_v1": (b.get("payloads_only") or {}).get("v1_eye_accuracy"),
                  "brightness_report": b})
 json.dump(nums, open(p("numbers.json"), "w"), indent=1)
 shutil.copy(p("numbers.json"), p("backend", "numbers.json"))

@@ -402,6 +402,19 @@ def magnitude(norad, sat_km, obs_km, sun_km):
     return M1000.get(int(norad), 8.0) + 5 * math.log10(rng / 1000) - 2.5 * math.log10(f)
 
 
+EXT_K = 0.25  # V-band extinction, magnitudes per airmass (typical clear site)
+
+
+def extinction(alt_deg):
+    """Magnitudes the atmosphere takes away at this elevation, relative to the zenith (Kasten-Young airmass)."""
+    h = max(float(alt_deg), 0.5)
+    x = 1.0 / (math.sin(math.radians(h)) + 0.50572 * (h + 6.07995) ** -1.6364)
+    return EXT_K * (x - 1.0)
+
+
+VIS_MIN_EL = 5.0  # below this, trees, buildings and haze hide a satellite in practice
+
+
 def eye_limit(sun_alt):
     """Faintest magnitude the naked eye picks out: 5.5 in a dark sky, 4.0 in nautical twilight, none before."""
     return 5.5 if sun_alt < -12 else 4.0 if sun_alt < -6 else None
@@ -423,7 +436,7 @@ def _detail(ctx, cat, i, p):
     lit = geo.is_sunlit(eph)
     sun_alt = (EARTH + ctx.topos).at(tt).observe(SUN).apparent().altaz()[0].degrees
     satp, obsp, sunp = geo.position.km, ctx.topos.at(tt).position.km, EARTH.at(tt).observe(SUN).position.km
-    floor = min(10.0, p["max_el"] - 2)
+    floor = max(VIS_MIN_EL, min(10.0, p["max_el"] - 2))
     nid = cat.rows[i]["NORAD_CAT_ID"]
     vis, dim = [], []
     up_lit = up_lit_dark = False
@@ -433,14 +446,20 @@ def _detail(ctx, cat, i, p):
         up_lit = True
         if lim is None: continue
         up_lit_dark = True
-        m = magnitude(nid, satp[:, k], obsp[:, k], sunp[:, k])
+        m = magnitude(nid, satp[:, k], obsp[:, k], sunp[:, k]) + extinction(alt[k])
         (vis if m <= lim else dim).append((m, k))
     bright = bool(vis)
-    mag = min(vis)[0] if vis else (min(dim)[0] if dim else None)
+    best = min(vis) if vis else (min(dim) if dim else None)
+    mag = best[0] if best else None
+    kt = int(np.argmin(np.abs(tt.tt - p["tca"].tt)))
+    p["shadow_at_peak"] = not bool(lit[kt])
+    if best: p.update(mag_at=tt[best[1]], mag_el=float(alt[best[1]]))
     p.update(aos_az=float(az(p["aos"])), los_az=float(az(p["los"])), peak_range_km=rng, peak_mag=mag,
              visible=bright, too_far=bool(dim) and not bright)
     if not vis:
+        low_only = any(lit[k] and alt[k] < floor and eye_limit(sun_alt[k]) is not None for k in range(n))
         p["why_not"] = ("too faint to see by eye" if dim else "the sky is too bright then (daylight or twilight)" if up_lit
+                        else "it is sunlit in a dark sky only while below %g°, too low to see in practice" % floor if low_only
                         else "it is in Earth's shadow for the whole pass" if up_lit_dark is False and not up_lit else "")
     if vis:
         ks = sorted(k for _, k in vis)
@@ -475,13 +494,20 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     t0 = parse_local(ctx, start) if start else ctx.t
     if t0.tt < ctx.t.tt: t0 = ctx.t
     ps = _passes(ctx, cat, i, t0, days, thr, limit, bool(visible_only))
+    overhead_q = bool(re.search(r"right over|directly over|straight up|overhead|over my head", ctx.question or "", re.I)) and len(ps) > 1
+    if overhead_q:  # the user wants the pass closest to the zenith: put it first, so pass_index 0 is the one to draw
+        top = max(range(len(ps)), key=lambda k: ps[k]["max_el"])
+        ps = [ps[top]] + ps[:top] + ps[top + 1:]
     ctx.passes[int(norad)] = ps
     res = [{"aos_utc": p["aos"].utc_iso(), "aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]),
             "los_local": ctx.local(p["los"]), "max_elevation_deg": round(p["max_el"], 1),
             "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
-            **({"estimated_magnitude_at_peak": round(p["peak_mag"], 1)} if p.get("peak_mag") is not None else {}),
+            **({"estimated_magnitude_at_brightest": round(p["peak_mag"], 1), "brightest_at_local": ctx.local(p["mag_at"]),
+                "elevation_at_brightest_deg": round(p["mag_el"], 1)} if p.get("peak_mag") is not None and p.get("mag_at") is not None else {}),
+            **({"in_earth_shadow_at_peak": True} if p.get("shadow_at_peak") and p["visible"] else {}),
+            **({"low_pass": "never above 10° while visible: needs a clear, flat horizon"} if p["visible"] and p.get("vis_max_el", 90) < 10 else {}),
             **({"visible_from_local": ctx.local(p["vis_from"]), "visible_until_local": ctx.local(p["vis_to"]),
                 "visible_highest_elevation_deg": round(p["vis_max_el"], 1)} if p.get("vis_from") is not None else {}),
             **({"too_faint_to_see": True} if p["too_far"] else {}),
@@ -495,17 +521,30 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
            "passes_above_horizon_in_window": len(allp)}
     matching = [p for p in allp if p["max_el"] >= thr and (not visible_only or _detail(ctx, cat, i, p)["visible"])]
     out["matching_passes_in_window"] = len(matching)
+    def _vis_text(r):
+        f, u = r["visible_from_local"][-9:].strip(), r["visible_until_local"][-9:].strip()
+        s = ("visible %s to %s" % (f, u) if f != u else "visible briefly around %s" % f) + " (up to %.0f°), about magnitude %.1f at its brightest" % (
+            r["visible_highest_elevation_deg"], r["estimated_magnitude_at_brightest"])
+        if r.get("in_earth_shadow_at_peak"): s += ", then in Earth's shadow at its peak"
+        if r.get("low_pass"): s += ", low: needs a clear, flat horizon"
+        return s
     out["as_list"] = "; ".join("%s, peak %.0f° at %s, %s" % (r["aos_local"], r["max_elevation_deg"], r["tca_local"][-9:].strip(),
-                                 "visible, about magnitude %.1f" % r["estimated_magnitude_at_peak"] if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", ""))
+                                 _vis_text(r) if r["naked_eye_visible"] else "not visible by eye: " + r.get("not_visible_because", ""))
                                for r in res)
     out["now_local"] = ctx.local(ctx.t)
+    if res:
+        hi_i = max(range(len(res)), key=lambda k: res[k]["max_elevation_deg"])
+        out["highest_in_list"] = {"pass_index": hi_i, "rises_local": res[hi_i]["aos_local"], "peak_deg": res[hi_i]["max_elevation_deg"]}
+        if overhead_q:
+            out["overhead_question"] = ("The user asked for a pass right overhead, so the highest pass is listed first (pass_index 0: rises %s, peak %.0f°); the rest follow in time order. Draw and give pass_index 0."
+                                        % (res[0]["aos_local"], res[0]["max_elevation_deg"]))
     if len(matching) <= 60:
         vis = [p for p in matching if _detail(ctx, cat, i, p)["visible"]]
         s = "%d passes peaking above %g° in the next %g days, %d of them visible by eye" % (len(matching), thr, days, len(vis))
         if vis:
             b = min(vis, key=lambda p: p.get("peak_mag") if p.get("peak_mag") is not None else 99)
             hi = max(vis, key=lambda p: p["max_el"])
-            s += ("; first visible pass rises %s; brightest visible pass rises %s (about magnitude %.1f, peak %.0f°); highest visible pass rises %s (peak %.0f°)"
+            s += ("; first visible pass rises %s; brightest visible pass rises %s (about magnitude %.1f at its brightest, peak %.0f°); highest visible pass rises %s (peak %.0f°)"
                   % (ctx.local(vis[0]["aos"]), ctx.local(b["aos"]), b.get("peak_mag") or 0, b["max_el"], ctx.local(hi["aos"]), hi["max_el"]))
         out["summary"] = s
     if len(matching) > len(res): out["shown"] = "the first %d of %d matching passes" % (len(res), len(matching))
@@ -590,8 +629,8 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
         if alt.degrees < min_elevation_deg: continue
         lit += 1
         lit_group[cat.groups[int(i)]] += 1
-        m = magnitude(cat.rows[i]["NORAD_CAT_ID"], g.position.km, obs, sun)
-        if m <= lim: rows.append((m, alt.degrees, az.degrees, dist.km, int(i)))
+        m = magnitude(cat.rows[i]["NORAD_CAT_ID"], g.position.km, obs, sun) + extinction(alt.degrees)
+        if m <= lim and alt.degrees >= VIS_MIN_EL: rows.append((m, alt.degrees, az.degrees, dist.km, int(i)))
     rows.sort()
     by_group = defaultdict(int)
     for r in rows: by_group[cat.groups[r[4]]] += 1
@@ -601,7 +640,8 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
         ctx.actions.append({"type": "highlight", "norads": [x["norad"] for x in top], "label": "Bright enough to see now"})
     return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "eye_limit_magnitude": lim,
             "sunlit_above_elevation": lit, "visible_count": len(rows), "visible_by_group": dict(by_group), "sunlit_but_too_faint_by_group": {g: n - by_group.get(g, 0) for g, n in lit_group.items() if n - by_group.get(g, 0) > 0}, "brightest": top,
-            "method": "estimated magnitude from published photometry or radar size, range and phase; not a measurement"}, \
+            "method": "estimated magnitude from published photometry or radar size, range, phase and atmospheric extinction; not a measurement",
+            "moment_checked": "this is one moment only (" + ctx.local(t) + "), not a whole night"}, \
         str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
 
 
@@ -684,7 +724,7 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     drawn = {"rises_local": ctx.local(p["aos"]), "highest_local": ctx.local(p["tca"]), "sets_local": ctx.local(p["los"]),
              "max_elevation_deg": round(p["max_el"], 1), "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
              "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"])}
-    if p.get("peak_mag") is not None: drawn["estimated_magnitude_at_peak"] = round(p["peak_mag"], 1)
+    if p.get("peak_mag") is not None: drawn["estimated_magnitude_at_brightest"] = round(p["peak_mag"], 1)
     if p["too_far"]: drawn["too_faint_to_see"] = True
     return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
             "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass" + (" across the room" if ctx.client != "web" else " on the sky chart")
@@ -725,7 +765,7 @@ Rules:
 - Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
 - Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, and call no tools.
 - If the user asks for a pass "right over", "overhead" or "straight up", call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is.
-- If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass the same tool returned after it. Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
+- If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass after it that the same kind of call returned (for a "can I see" question, the first visible one from visible_only=true; never offer a pass that is not visible as the answer to "can I see"). Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
 - Whenever the user names a place, call set_observer for it before any other tool, even if it looks like the current observer's region.
 - "Today", "tonight" and "tomorrow" mean the date at the place asked about: take it from set_observer's local_time_now, not from the app clock below.
 - Answer in the language of the user's question.
@@ -736,7 +776,9 @@ Rules:
 - When a pass is not visible, say why with its not_visible_because, and never also call that pass visible.
 - Passes with a positive starts_in_min are still to come: talk about them in the future tense ("passes at", "will be visible"), never "passed".
 - When you list passes, use next_passes' as_list text; give every pass in it.
-- For "is Starlink (or GPS, OneWeb, any group) visible tonight", call brightest_now with time set to tonight (for example 19:00 local, or 2 hours after sunset) and say how many of that group visible_by_group counts then (and how many more are sunlit but too faint, from sunlit_but_too_faint_by_group), naming the brightest; do not answer from one satellite's passes.
+- For "is Starlink (or GPS, OneWeb, any group, or anything) visible tonight", brightest_now checks one moment only: call it three times with time set across the night (about 1.5 hours after sunset, around 22:00, and about 1.5 hours before sunrise, local) and give, for each moment you checked, how many of that group visible_by_group counts then (and how many more sunlit_but_too_faint_by_group counts), naming the brightest. Never state a count a tool did not return, and never answer a "tonight" question from a single check of right now.
+- "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
+- A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if in_earth_shadow_at_peak is set, say it fades into Earth's shadow before its highest point. If low_pass is set, say it stays low and needs a clear horizon.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
 - If search_catalog returns a match_note, follow it.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
@@ -795,6 +837,7 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
         msgs += [{"role": "user", "content": h.get("q", "")[:500]}, {"role": "assistant", "content": h.get("a", "")[:800]}]
     msgs.append({"role": "user", "content": question[:600]})
     ctx.question = question or ""
+    seen = set()
     for _ in range(max_turns):
         specs = [s for s in TOOL_SPECS if ctx.client != "web" or s["function"]["name"] not in ("highlight", "filter_groups", "set_time")]
         kw = {"tools": specs, "tool_choice": "auto"} if use_tools else {}
@@ -811,7 +854,12 @@ def run_agent(question: str, ctx: Ctx, history, use_tools=True, max_turns=9):
                 if fn:  # models sometimes add arguments a tool does not take; drop them rather than fail
                     ok_names = set(inspect.signature(fn[0]).parameters) - {"ctx", "cat"}
                     args = {k: v for k, v in (args or {}).items() if k in ok_names}
-                res, summary = fn[0](ctx, cat, **args) if fn else ({"error": "no such tool"}, "unknown tool")
+                key = tc.function.name + json.dumps(args, sort_keys=True, default=str)
+                if key in seen:  # a model can loop on the same call; stop it rather than burn the turns
+                    res, summary = {"note": "You already made this exact call and its result is above. Do not call it again: answer now from the results you have."}, "repeat call skipped"
+                else:
+                    seen.add(key)
+                    res, summary = fn[0](ctx, cat, **args) if fn else ({"error": "no such tool"}, "unknown tool")
             except Exception as e:
                 args, res, summary = {}, {"error": str(e)[:200]}, "error: " + str(e)[:80]
             ms = int((time.perf_counter() - t0) * 1000)

@@ -143,7 +143,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
             val s = if ((head.x - p.c[0]) * p.normal[0] + (head.y - p.c[1]) * p.normal[1] + (head.z - p.c[2]) * p.normal[2] > 0) 1f else -1f
             val pts = FloatArray(p.world.size)
             for (i in 0 until p.n) for (j in 0..2) pts[i * 3 + j] = p.world[i * 3 + j] + p.normal[j] * s * 0.01f
-            val mat = unlit(0.03f, 0.055f, 0.15f, 0.95f, BlendingMode.TRANSPARENT)
+            val mat = unlit(0.035f, 0.065f, 0.2f, 0.9f, BlendingMode.TRANSPARENT)
             val e = ModelEntity(Meshes.polygon("ceiling-sky-" + k, pts, p.tris), mat)
             worldRoot.addChild(e); backdrops.add(e to mat)
             val rim = Meshes.LineStrip("ceiling-rim-" + k, p.n, loop = true)
@@ -201,7 +201,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
     fun satAt(g: FloatArray, maxDeg: Float = 8f): Int {
         var best = -1; var bc = cos(maxDeg * PI / 180).toFloat(); lastGazeCos = -1f
         // While a pass is drawn, the tag rides on that satellite wherever the user looks: it is the one to watch.
-        if (followSel && selShown != null) return selNorad
+        if (followSel) return if (selShown != null) selNorad else -1
         // The selected satellite wins when it is in the cone, so a module flying with it (ISS (ZVEZDA) next to
         // ISS (ZARYA)) or a Starlink crossing its path never steals the tag during a pass.
         selShown?.let { s ->
@@ -320,8 +320,8 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         val k = t - 0.045f / ly
         val px = lx * k; val py = ly * k; val pz = lz * k
         val sunlit = magLimit != null && Astro.sunlit(rx, ry, rz, sun)
-        val mag = if (sunlit) Brightness.apparent(norad, ex, ey, rz, ox, oy, oz, sunE) else Double.NaN
-        val isLit = sunlit && mag <= magLimit!!
+        val mag = if (sunlit) Brightness.apparent(norad, ex, ey, rz, ox, oy, oz, sunE) + Brightness.extinction(ly.toDouble()) else Double.NaN
+        val isLit = sunlit && mag <= magLimit!! && ly > 0.0872f // 5° up: lower is lost in haze and buildings, as on the backend
         if (isLit) {
             if (litN < 1500) { litPos[litN * 3] = px; litPos[litN * 3 + 1] = py; litPos[litN * 3 + 2] = pz; litN++ }
         } else if (dimN < 5000) { dimPos[dimN * 3] = px; dimPos[dimN * 3 + 1] = py; dimPos[dimN * 3 + 2] = pz; dimN++ }
@@ -372,17 +372,41 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         state.selOnCeiling = sp != null; state.selVisible = selLit; state.selMag = selMag
         // Sky colour follows the Sun: night blue-black, twilight, daylight blue.
         val f = ((sunEl + 12.0) / 12.0).coerceIn(0.0, 1.0).toFloat()
-        val rr = 0.03f + f * 0.29f; val gg = 0.055f + f * 0.50f; val bb = 0.15f + f * 0.72f
-        for ((_, mat) in backdrops) mat.setBaseColor(Color4(rr, gg, bb, 0.95f))
+        val rr = 0.035f + f * 0.28f; val gg = 0.065f + f * 0.49f; val bb = 0.2f + f * 0.67f
+        for ((_, mat) in backdrops) mat.setBaseColor(Color4(rr, gg, bb, 0.9f))
         state.ceilLit = litN; state.ceilDim = dimN; state.ceilStars = starN.sum(); state.sunEl = sunEl
     }
 
     /** Rotation that turns a panel at sky-local (x, y, z) to face the head at the origin, tilted for overhead reading. */
     fun facing(x: Float, y: Float, z: Float): Quat {
         val yaw = atan2(-x, -z)
-        val pitch = atan2(y, sqrt(x * x + z * z))
-        return yawQuat(yaw).times(Quat(Vector3(1f, 0f, 0f), pitch))
+        val h = sqrt(x * x + z * z)
+        val pitch = atan2(y, h)
+        val base = yawQuat(yaw).times(Quat(Vector3(1f, 0f, 0f), pitch))
+        val vy = viewYaw
+        if (vy.isNaN()) return base
+        // High on the ceiling a tag that only faces the head can read sideways: roll it so its up matches the way the
+        // user is facing (blended in from 50° to 80° up), so it reads upright when they look up from where they stand.
+        val w = ((pitch - 0.87f) / (1.40f - 0.87f)).coerceIn(0f, 1f)
+        if (w <= 0f) return base
+        val sp = sin(pitch); val cp = cos(pitch); val sy = sin(yaw); val cy = cos(yaw)
+        val u0x = sp * sy; val u0y = cp; val u0z = sp * cy
+        val nx = cp * sy; val ny = -sp; val nz = cp * cy
+        // Looking up, the top of the view is what lies behind the user, so the tag's up points back along their facing.
+        var tx = w * sin(vy); var ty = (1 - w) * 1f; var tz = w * cos(vy)
+        val d = tx * nx + ty * ny + tz * nz
+        tx -= d * nx; ty -= d * ny; tz -= d * nz
+        val l = sqrt(tx * tx + ty * ty + tz * tz)
+        if (l < 1e-3f) return base
+        tx /= l; ty /= l; tz /= l
+        val c = u0x * tx + u0y * ty + u0z * tz
+        val cx = u0y * tz - u0z * ty; val cyy = u0z * tx - u0x * tz; val cz = u0x * ty - u0y * tx
+        val s = nx * cx + ny * cyy + nz * cz
+        return base.times(Quat(Vector3(0f, 0f, 1f), atan2(s, c)))
     }
+
+    /** Which way the user faces, as a yaw in the sky frame (NaN until the first gaze ray). */
+    @Volatile var viewYaw = Float.NaN
 
     /** Puts the caption under the middle of the ceiling, facing the user. */
     fun placeCaption() {
