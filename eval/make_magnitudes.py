@@ -11,6 +11,9 @@ Sources, in order of preference:
      secular trends from Mallama 2026, arXiv:2604.13145). Starlink model is taken from the launch date.
   2. Other objects with a radar cross-section in the CelesTrak SATCAT: a diffuse sphere of albedo 0.2
      with optical area equal to the RCS: m1000 = 6.69 - 2.5 log10(RCS m^2).
+  2b. Cubesat fleets (Lemur, Flock/Dove, SpaceBEE, Astrocast) and unnamed rideshare objects (TRANSPORTER-n OBJECT x) with no radar size: the same diffuse sphere with
+     about 0.1 m^2, a 3U cubesat with its panels out: m1000 = 9.2. The generic payload class median (big
+     spacecraft dominate it) would make them several magnitudes too bright.
   3. Otherwise a default by object type.
 Run it anywhere with network access: python3 eval/make_magnitudes.py
 """
@@ -31,6 +34,8 @@ STARLINK = [  # (launched before, m1000, kind)
 # (Space.com, 2026), which scales to about 0 at 1000 km; a rough value, marked LIT.
 STATIONS = {"25544": (-0.47, "MMTall"), "48274": (0.0, "LIT")}
 ONEWEB = (7.18 + 0.4, "OW")  # Mallama 2020: 7.18; dimmed 0.4 mag by 2026 (2604.13145)
+CUBE = (round(6.69 - 2.5 * math.log10(0.1), 1), "CUBE")
+CUBE_FLEETS = ("LEMUR", "FLOCK", "DOVE", "SPACEBEE", "ASTROCAST", "TRANSPORTER-", "BANDWAGON-")  # rideshare objects are mostly cubesats
 DEFAULT = {"PAY": 6.5, "R/B": 5.0, "DEB": 9.0, "UNK": 8.0}
 
 DEV = os.path.join(os.path.dirname(__file__), "data", "mmt_stdmag_dev.csv")
@@ -77,6 +82,7 @@ def m1000(r):
     # Constellation classes are near-identical spacecraft: their dev-set median beats anything else we have.
     # Generic classes (other payloads, rocket bodies, debris) span huge sizes, so an object's own radar
     # cross-section, when the SATCAT has one, comes before the class median.
+    if k == "PAY" and not rcs.strip() and name.startswith(CUBE_FLEETS): return CUBE
     if k in CLASS and (k not in ("PAY", "RB", "DEB", "UNK") or not rcs.strip()): return CLASS[k], "C" + k
     if name.startswith("STARLINK"):
         for before, m, k in STARLINK:

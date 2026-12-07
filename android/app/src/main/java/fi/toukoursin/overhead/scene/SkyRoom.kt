@@ -378,7 +378,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
     }
 
     /** Rotation that turns a panel at sky-local (x, y, z) to face the head at the origin, tilted for overhead reading. */
-    fun facing(x: Float, y: Float, z: Float): Quat {
+    fun facing(x: Float, y: Float, z: Float, full: Boolean = false): Quat {
         val yaw = atan2(-x, -z)
         val h = sqrt(x * x + z * z)
         val pitch = atan2(y, h)
@@ -387,7 +387,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         if (vy.isNaN()) return base
         // High on the ceiling a tag that only faces the head can read sideways: roll it so its up matches the way the
         // user is facing (blended in from 50° to 80° up), so it reads upright when they look up from where they stand.
-        val w = ((pitch - 0.87f) / (1.40f - 0.87f)).coerceIn(0f, 1f)
+        val w = if (full) 1f else ((pitch - 0.87f) / (1.40f - 0.87f)).coerceIn(0f, 1f)
         if (w <= 0f) return base
         val sp = sin(pitch); val cp = cos(pitch); val sy = sin(yaw); val cy = cos(yaw)
         val u0x = sp * sy; val u0y = cp; val u0z = sp * cy
@@ -415,6 +415,15 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         syncFrame()
         val l = worldToLocal(p.c[0], p.c[1], p.c[2])
         val x = l.x * 0.55f; val y = l.y * 0.75f; val z = l.z * 0.55f
-        capPanel?.let { it.place(Vector3(x, y, z)); it.turn(facing(x, y, z)) }
+        capAt = floatArrayOf(x, y, z)
+        capPanel?.let { it.place(Vector3(x, y, z)); it.turn(facing(x, y, z, full = true)) }
+    }
+
+    private var capAt: FloatArray? = null
+
+    /** The ceiling caption always reads upright from where the user faces, like a sign on the ceiling above them. */
+    fun refaceCaption() {
+        val a = capAt ?: return
+        capPanel?.turn(facing(a[0], a[1], a[2], full = true))
     }
 }

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
@@ -489,6 +490,19 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     i = cat.by_norad.get(int(norad))
     if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
     cat.fresh(i)
+    row0 = cat.rows[i]
+    if 0.95 < float(row0["MEAN_MOTION"]) < 1.05 and float(row0.get("ECCENTRICITY") or 0) < 0.05:
+        # Geostationary (or geosynchronous): it never rises or sets, it hangs at one spot in the sky. A pass search is meaningless.
+        st, _ = t_get_state(ctx, cat, norad)
+        fo = st["from_observer"]
+        up = fo["elevation_deg"] > 0
+        return {"norad": int(norad), "name": row0["OBJECT_NAME"], "observer": ctx.name, "geostationary": True, "passes": [],
+                "elevation_deg": fo["elevation_deg"], "direction": fo["direction"], "azimuth_deg": fo["azimuth_deg"], "range_km": fo["range_km"],
+                "note": ("%s is geostationary: it has no passes; it stays fixed in the sky. From %s it is %s, at %.1f° elevation toward the %s (azimuth %.0f°), "
+                         "about %d km away, far too faint to see by eye. Answer with that." % (row0["OBJECT_NAME"], ctx.name,
+                         "always above the horizon" if up else "always below the horizon, so it cannot be seen or reached from here",
+                         fo["elevation_deg"], fo["direction"], fo["azimuth_deg"], fo["range_km"]))}, \
+            row0["OBJECT_NAME"] + " is geostationary: el %.0f° %s" % (fo["elevation_deg"], fo["direction"])
     days = max(0.1, min(float(days or 2), 10)); limit = max(1, min(int(limit or 5), 10))
     thr = 10.0 if min_max_elevation_deg is None else max(0.0, float(min_max_elevation_deg))
     t0 = parse_local(ctx, start) if start else ctx.t
@@ -499,6 +513,9 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         top = max(range(len(ps)), key=lambda k: ps[k]["max_el"])
         ps = [ps[top]] + ps[:top] + ps[top + 1:]
     ctx.passes[int(norad)] = ps
+    hist = ctx.__dict__.setdefault("pass_hist", {}).setdefault(int(norad), [])
+    for p in ps:
+        if all(abs(p["aos"].tt - q["aos"].tt) > 1e-5 for q in hist): hist.append(p)
     res = [{"aos_utc": p["aos"].utc_iso(), "aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]),
             "los_local": ctx.local(p["los"]), "max_elevation_deg": round(p["max_el"], 1),
             "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
@@ -686,11 +703,26 @@ def t_set_observer(ctx, cat, place: str):
         ctx.actions.append({"type": "set_observer", "name": label, "lat": lat, "lon": lon, "tz": tz})
         return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz, "local_time_now": ctx.local(ctx.t)}, "observer → " + label
     # Open-Meteo matches a name only in the language asked for, so "Ciudad de México" needs es. Try the usual ones.
-    hits = []
-    for lang in ("en", "es", "fr", "de", "pt", "it"):
-        r = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": place, "count": 1, "language": lang}, headers=UA, timeout=15)
-        hits = r.json().get("results") or []
-        if hits: break
+    # A bare name means its best-known place: "Tokio" is Tokyo, not Tokio, North Dakota. English results can lack the big
+    # city ("Tokio" is not its English name), so ask in every language at once and take the most populous hit.
+    def _geo(lang):
+        try:
+            r = httpx.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": place, "count": 10, "language": lang}, headers=UA, timeout=15)
+            return lang, r.json().get("results") or []
+        except Exception:
+            return lang, []
+    with ThreadPoolExecutor(6) as ex:
+        found = dict(ex.map(_geo, ("en", "es", "fr", "de", "pt", "it")))
+    order = [h for lang in ("en", "es", "fr", "de", "pt", "it") for h in found[lang]]
+    hits = sorted(order, key=lambda h: -(h.get("population") or 0))[:1] if order else []
+    if hits and hits[0] not in found["en"]:  # give the English name and country of the place picked in another language
+        en = next((h for h in found["en"] if h.get("id") == hits[0].get("id")), None)
+        if en is None:
+            try:
+                en = httpx.get("https://geocoding-api.open-meteo.com/v1/get", params={"id": hits[0]["id"], "language": "en"}, headers=UA, timeout=15).json()
+            except Exception:
+                en = None
+        if en and en.get("name"): hits = [dict(hits[0], name=en["name"], country=en.get("country", hits[0].get("country")))]
     if not hits:
         return {"error": "place not found: the geocoder has no match for '%s'. If the name is in another language or script, "
                          "call set_observer again with its English name. Otherwise tell the user you could not find that place; "
@@ -710,7 +742,7 @@ def _elements(r):
             "raan": r["RA_OF_ASC_NODE"], "arg_perigee": r["ARG_OF_PERICENTER"], "mean_anomaly": r["MEAN_ANOMALY"], "bstar": r["BSTAR"]}
 
 
-def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
+def t_show_pass(ctx, cat, norad: int, pass_index: int = 0, rises_local: str = ""):
     i = cat.by_norad.get(int(norad))
     if i is None: return {"error": "unknown NORAD id"}, "unknown NORAD id"
     cat.fresh(i)
@@ -718,6 +750,13 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0):
     ctx.passes[int(norad)] = ps
     if not ps: return {"error": "no pass to draw: call next_passes and pick one it returned"}, "no pass to show"
     p = ps[max(0, min(int(pass_index or 0), len(ps) - 1))]
+    if rises_local:  # draw exactly the pass the answer describes, from any next_passes call in this conversation
+        want = re.sub(r"\s+", " ", rises_local.strip())
+        hm = re.search(r"\d{1,2}:\d{2}", want)
+        day = re.search(r"\d{1,2} [A-Z][a-z]{2}", want)
+        cands = [q for q in ctx.__dict__.get("pass_hist", {}).get(int(norad), [])
+                 if ctx.local(q["aos"]) == want or (hm and hm.group(0).zfill(5) in ctx.local(q["aos"]) and (not day or day.group(0) in ctx.local(q["aos"])))]
+        if cands: p = min(cands, key=lambda q: q["aos"].tt)
     ctx.actions.append({"type": "show_pass", "norad": int(norad), "name": cat.rows[i]["OBJECT_NAME"], "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
                         "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1), "track": _track(ctx, cat, i, p),
                         "elements": _elements(cat.rows[i])})
@@ -753,7 +792,8 @@ TOOLS = {
         {"iso": {"type": "string"}, "offset_minutes": {"type": "number"}, "rate": {"type": "number"}}, []),
     "set_observer": (t_set_observer, "Change the observer to a named place (geocoded).", {"place": {"type": "string"}}, ["place"]),
     "show_pass": (t_show_pass, "Draw one pass of a satellite across the user's room (arc on the sky dome, spatial audio) so they can see where to look. Call after next_passes.",
-        {"norad": {"type": "integer"}, "pass_index": {"type": "integer", "description": "0 = next pass"}}, ["norad"]),
+        {"norad": {"type": "integer"}, "pass_index": {"type": "integer", "description": "0 = next pass of the last next_passes call"},
+         "rises_local": {"type": "string", "description": "aos_local of the pass your answer describes, exactly as next_passes gave it; draws that pass"}}, ["norad"]),
 }
 TOOL_SPECS = [{"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object", "properties": p, "required": req}}}
               for n, (_, d, p, req) in TOOLS.items()]
@@ -792,7 +832,11 @@ Rules:
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - You cannot check passes for a whole constellation (Starlink, OneWeb, GPS). Say so, and name the one satellite you checked; for what is up now use whats_overhead with the group.
 - For a "Starlink train" (or the newest Starlinks), call search_catalog with query "starlink train" (never a plain "Starlink" search), then next_passes for the first result, and say it is the newest launch batch.
-- For geostationary satellites (dish pointing), call search_catalog with query "geostationary", then get_state on the first result, and give its elevation and compass direction.
+- For dish pointing or geostationary satellites with no satellite named, call search_catalog with query "geostationary", then get_state on the first result, and give its elevation and compass direction. When the user names one (Astra 19.2E, GOES 16, Hot Bird), search its name instead, then get_state on the first result; a geostationary satellite has no passes.
+- A place name means its best-known place (Tokio is Tokyo, Japan), as set_observer returns it; say the country.
+- Always call show_pass with rises_local set to the aos_local of the pass your answer describes.
+- "Will I see" or "will it be visible" is a "can I see" question.
+- A question about Starlink, OneWeb or another constellation that does not say train, newest or just launched is a group question even when it says "passes": use the group rule with brightest_now across the night, not the train.
 - "Closest" or "nearest" satellite: use the closest field of whats_overhead (min_elevation_deg=0), never the highest one.
 - "Brightest pass": among the visible passes next_passes returned, pick the lowest estimated magnitude. When a pass has visible_from_local, say it can be seen from then until visible_until_local.
 - When the user asks for several passes (a list, "next 3 days"), list each pass the tool returned with its day, rise time and peak elevation, not only the first.

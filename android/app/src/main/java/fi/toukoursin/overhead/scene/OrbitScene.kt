@@ -334,6 +334,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
     fun refaceLabels() {
         if (skyRoom.room == null) return
         for (k in 0..2) { val a = labelAt[k] ?: continue; passLabels.getOrNull(k)?.turn(skyRoom.facing(a[0], a[1], a[2])) }
+        skyRoom.refaceCaption()
     }
 
     /** Horizon ring and compass tags on the walls at eye level (or on the dome when there is no room). */
