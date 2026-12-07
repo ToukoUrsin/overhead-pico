@@ -545,7 +545,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             "rises_in": compass(p["aos_az"]), "sets_in": compass(p["los_az"]),
             "duration_min": round((p["los"].tt - p["aos"].tt) * 1440, 1),
             "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"]),
-            **({"estimated_magnitude_at_brightest": round(p["peak_mag"], 1), "brightest_at_local": ctx.local(p["mag_at"]),
+            **({"estimated_magnitude_at_brightest": round(p["peak_mag"], 1) + 0.0, "brightest_at_local": ctx.local(p["mag_at"]),
                 "elevation_at_brightest_deg": round(p["mag_el"], 1)} if p.get("peak_mag") is not None and p.get("mag_at") is not None else {}),
             **({"shadow_note": "; ".join("%s at %s" % (w, ctx.local(t)[-9:].strip()) for w, t in p.get("shadow_events", []))} if p.get("shadow_events") and p["visible"] else {}),
             **({"orbit_data_age_days": round(p["tca"].tt - 69.184 / 86400 - jd_of(row0["EPOCH"]), 1)} if p["tca"].tt - 69.184 / 86400 - jd_of(row0["EPOCH"]) > 3 else {}),
@@ -721,6 +721,41 @@ def _tonight(ctx, t0):
     return ts.from_datetime(lo).tt, ts.from_datetime(hi).tt
 
 
+def _station_night(ctx, cat, t, n_here):
+    """For a night question: the ISS and CSS naked-eye passes that night, worked out here so the answer can compare them."""
+    lo, hi = _tonight(ctx, t)
+    if "station_night" not in ctx.__dict__:
+        found = []
+        for norad in (25544, 48274):
+            i = cat.by_norad.get(norad)
+            if i is None: continue
+            got = _passes(ctx, cat, i, ts.tt_jd(lo), 13 / 24, 10.0, 5, True)
+            if got:  # so show_pass can draw exactly these passes
+                ctx.passes.setdefault(norad, got)
+                hist = ctx.__dict__.setdefault("pass_hist", {}).setdefault(norad, [])
+                for p in got:
+                    if all(abs(p["aos"].tt - q["aos"].tt) > 1e-5 for q in hist): hist.append(p)
+            for p in got:
+                if lo <= p["aos"].tt <= hi and p.get("peak_mag") is not None and p.get("vis_from") is not None:
+                    found.append({"norad": norad, "name": cat.rows[i]["OBJECT_NAME"], "rises_local": ctx.local(p["aos"]), "visible_from_local": ctx.local(p["vis_from"]),
+                                  "visible_until_local": ctx.local(p["vis_to"]), "estimated_magnitude_at_brightest": round(p["peak_mag"], 1) + 0.0,
+                                  "max_elevation_deg": round(p["max_el"], 1)})
+        ctx.__dict__["station_night"] = sorted(found, key=lambda x: x["estimated_magnitude_at_brightest"])
+    sn = ctx.__dict__["station_night"]
+    return {"space_station_visible_passes_tonight": sn,
+            **({"to_draw": {"norad": sn[0]["norad"], "rises_local": sn[0]["rises_local"]}} if sn else {}),
+            "tonight_note": ("At %s exactly %d satellites are bright enough to see: report that count for this moment as given. " % (ctx.local(t), n_here))
+                            + ("For the whole night, also give space_station_visible_passes_tonight: the brightest of those (lowest magnitude) is brighter than anything in brightest; "
+                               "name it with its visible times and magnitude, and draw it with show_pass using to_draw's norad and rises_local." if sn else
+                               "The ISS and the Chinese space station have no naked-eye pass tonight; say so.")}
+
+
+def _night_start(ctx, t):
+    """17:00 local of the night t falls in, as an ISO local time without offset."""
+    lo, _ = _tonight(ctx, t)
+    return datetime.fromisoformat(ts.tt_jd(lo).utc_iso().replace("Z", "+00:00")).astimezone(_zone(ctx)).strftime("%Y-%m-%dT%H:%M")
+
+
 def at_time(ctx, time: str = "", offset_minutes: float = 0):
     if offset_minutes: return ts.tt_jd(ctx.t.tt + float(offset_minutes) / 1440)
     return parse_time(ctx, time)
@@ -767,7 +802,10 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
     lim = eye_limit(sun_alt)
     if lim is None:
         return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "visible": [],
-                "note": "The sky is too bright: no satellite can be seen by eye until the Sun is 6° below the horizon."}, "sky too bright"
+                "note": "The sky is too bright: no satellite can be seen by eye until the Sun is 6° below the horizon.",
+                **(_station_night(ctx, cat, t, 0) if re.search(r"\b(tonight|tonite|this evening|overnight)\b", ctx.question or "", re.I)
+                   and re.search(r"brightest|\bbest\b|anything|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
+                   and not re.search(r"starlink|oneweb|gps|iridium|galileo|glonass|beidou|kuiper", ctx.question or "", re.I) else {})}, "sky too bright"
     el = look_all(cat, ctx, t)
     obs = ctx.topos.at(t).position.km; sun = EARTH.at(t).observe(SUN).position.km
     rows, lit = [], 0
@@ -791,7 +829,10 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
     return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "eye_limit_magnitude": lim,
             "sunlit_above_elevation": lit, "visible_count": len(rows), "visible_by_group": dict(by_group), "sunlit_but_too_faint_by_group": {g: n - by_group.get(g, 0) for g, n in lit_group.items() if n - by_group.get(g, 0) > 0}, "brightest": top,
             "method": "estimated magnitude from published photometry or radar size, range, phase and atmospheric extinction; not a measurement",
-            "moment_checked": "this is one moment only (" + ctx.local(t) + "), not a whole night"}, \
+            "moment_checked": "this is one moment only (" + ctx.local(t) + "), not a whole night",
+            **(_station_night(ctx, cat, t, len(rows)) if re.search(r"\b(tonight|tonite|this evening|overnight)\b", ctx.question or "", re.I)
+               and re.search(r"brightest|\bbest\b|anything|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
+               and not re.search(r"starlink|oneweb|gps|iridium|galileo|glonass|beidou|kuiper", ctx.question or "", re.I) else {})}, \
         str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
 
 
@@ -988,6 +1029,8 @@ Rules:
 - For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
 - Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at its brightest visible moment beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
+- For "is anything bright (or visible) at <a time>", call brightest_now with that time. If its visible_count is above 0 the answer is Yes: start with Yes and name the brightest with magnitude, elevation and direction. Never contradict brightest_now: a satellite it lists is up and visible at that moment, so never also say it is not passing then.
+- For "the brightest satellite tonight" (or this evening, or a night you name), besides brightest_now across the night, call next_passes with visible_only=true, days=1 and start at 17:00 local of that night for the ISS (25544) and for the Chinese space station CSS (48274). Compare every magnitude you got and name the brightest one with its time; a visible ISS or CSS pass that night is almost always the brightest.
 - You cannot check passes for a whole constellation (Starlink, OneWeb, GPS). Say so, and name the one satellite you checked; for what is up now use whats_overhead with the group.
 - For a "Starlink train" (or the newest Starlinks), call search_catalog with query "starlink train" (never a plain "Starlink" search), then next_passes for the first result, and say it is the newest launch batch.
 - For dish pointing or geostationary satellites with no satellite named, call search_catalog with query "geostationary", then get_state on the first result, and give its elevation and compass direction. When the user names one (Astra 19.2E, GOES 16, Hot Bird), search its name instead, then get_state on the first result; a geostationary satellite has no passes.
