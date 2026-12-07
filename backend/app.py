@@ -53,6 +53,7 @@ ALIASES = {
     "css": "CSS (TIANHE)", "tiangong": "CSS (TIANHE)", "tianhe": "CSS (TIANHE)",
     "chinese space station": "CSS (TIANHE)", "china space station": "CSS (TIANHE)",
     "hubble": "HST", "hst": "HST",
+    "space station": "ISS (ZARYA)", "the space station": "ISS (ZARYA)",
 }
 
 
@@ -886,6 +887,10 @@ def t_set_observer(ctx, cat, place: str):
         ctx.name, ctx.lat, ctx.lon, ctx.tz, ctx.passes = label, lat, lon, tz, {}
         ctx.actions.append({"type": "set_observer", "name": label, "lat": lat, "lon": lon, "tz": tz})
         return {"ok": True, "observer": label, "lat": lat, "lon": lon, "timezone": tz, "local_time_now": ctx.local(ctx.t)}, "observer → " + label
+    # "oslo (59.9N)": a half coordinate or a bracket next to a name; geocode the name alone
+    clean = re.sub(r"\([^)]*\)", " ", place or "")
+    clean = re.sub(r"-?\d+(?:\.\d+)?\s*°?\s*[NSEWnsew]\b", " ", clean).strip(" ,;?")
+    if clean and re.search(r"[^\W\d_]", clean): place = clean
     pole = re.fullmatch(r"\s*(?:the\s+)?(?:geographic(?:al)?\s+)?(north|south)\s+pole\s*", place or "", re.I)
     if pole:  # the geocoder knows the town of North Pole, Alaska, not the pole itself
         north = pole.group(1).lower() == "north"
@@ -1014,6 +1019,9 @@ Rules:
 - Resolve names with search_catalog first unless you already have the NORAD id. If the catalogue has no match, say it is not in the CelesTrak active catalogue (deep-space craft such as JWST are not).
 - If the user asks what this is, what you can do, or how to use it, call no tools and say in two short sentences that Overhead draws the real sky and every satellite above them on their ceiling and a globe, and that they can ask when something passes and see it drawn across the room; then suggest three questions: "When can I see the ISS from here?", "What can I see by eye right now?", "Show me every GPS satellite".
 - The Moon, the Sun, planets, stars and deep-space probes are not in your catalogue and you have no tool for their positions: say exactly that in one sentence (you track artificial satellites in Earth orbit from CelesTrak's active catalogue), then give one example question you can answer, and call no tools.
+- "The space station" with no other name means the ISS (25544).
+- If set_observer finds no place and the name looks misspelled ("Toronot"), call it once more with the likely spelling and say which place you used.
+- Never name a country, region or city that a satellite is over unless a tool returned that name; give its latitude and longitude instead.
 - Only answer questions about satellites, orbits, space stations and the sky. For anything else, say in one sentence that you only answer questions about satellites overhead, give one example question, and call no tools.
 - If the user asks for a pass "right over", "directly overhead", "straight up" or the highest pass, call next_passes with limit=10 and days=10, then draw and give the highest of the passes it returned (say its peak elevation), not the first; say which day it is. A plain "over <place>" ("ISS over Paris", "au-dessus de Paris", "über Berlin", "passes over -33.9, 151.2") only names the place: answer with the first pass (or the first in the asked time), never the highest.
 - If the user names a time ("tonight", "tomorrow morning", "at 22:00"), pass it to next_passes as start (observer's local time) and keep only passes inside that time; if none fall inside it, say "none tonight" (or that time) plainly, then give the first pass after it that the same kind of call returned (for a "can I see" question, the first visible one from visible_only=true; never offer a pass that is not visible as the answer to "can I see"). Say there is no pass in 10 days only when next_passes returned none at all. Always say the day of a pass when it is not today.
