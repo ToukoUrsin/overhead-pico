@@ -891,6 +891,11 @@ def t_set_observer(ctx, cat, place: str):
     clean = re.sub(r"\([^)]*\)", " ", place or "")
     clean = re.sub(r"-?\d+(?:\.\d+)?\s*°?\s*[NSEWnsew]\b", " ", clean).strip(" ,;?")
     if clean and re.search(r"[^\W\d_]", clean): place = clean
+    # regions the geocoder only knows as small namesakes ("Svalbard" -> Svalbardseyri, Iceland): use their main settlement
+    REGIONS = {"svalbard": "Longyearbyen", "greenland": "Nuuk", "faroe islands": "Tórshavn", "the faroes": "Tórshavn",
+               "lapland": "Rovaniemi", "patagonia": "Punta Arenas", "siberia": "Novosibirsk", "outback": "Alice Springs"}
+    if _norm(place or "") in {_norm(k) for k in REGIONS}:
+        place = next(v for k, v in REGIONS.items() if _norm(k) == _norm(place))
     pole = re.fullmatch(r"\s*(?:the\s+)?(?:geographic(?:al)?\s+)?(north|south)\s+pole\s*", place or "", re.I)
     if pole:  # the geocoder knows the town of North Pole, Alaska, not the pole itself
         north = pole.group(1).lower() == "north"
