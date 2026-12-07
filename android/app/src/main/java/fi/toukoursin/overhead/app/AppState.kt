@@ -30,6 +30,8 @@ class AppState {
         private set
     /** The ceiling has opened onto the sky (after the first look up). */
     var skyOpen by mutableStateOf(false)
+    /** Set only by the adb CLEAN test hook: hides the console panels for a clean camera view. */
+    var consoleHidden by mutableStateOf(false)
     var clockTick by mutableLongStateOf(0L)
 
     fun simMillis(now: Long = System.currentTimeMillis()): Long = anchorSim + ((now - anchorReal) * rate).toLong()

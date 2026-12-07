@@ -194,7 +194,8 @@ fun OverheadStage() {
 
     // Test hooks: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field;
     // `-a fi.toukoursin.overhead.RATE --ef r 60 [--el t <epoch ms>]` sets the sky clock;
-    // `-a fi.toukoursin.overhead.REPLAY [--ei s 45]` replays the drawn pass like the "Replay pass" button (in s seconds, default 20).
+    // `-a fi.toukoursin.overhead.REPLAY [--ei s 45]` replays the drawn pass like the "Replay pass" button (in s seconds, default 20);
+    // `-a fi.toukoursin.overhead.CLEAN --ez on true` hides the console panels for a clean camera view (filming only).
     // Guarded by the DUMP permission, which only the adb shell holds, so other apps cannot send it.
     DisposableEffect(Unit) {
         val rx = object : BroadcastReceiver() {
@@ -203,12 +204,13 @@ fun OverheadStage() {
                     val t = i.getLongExtra("t", 0L)
                     state.setSim(if (t > 0) t else state.simMillis(), i.getFloatExtra("r", 1f).coerceIn(1f, 600f)); return
                 }
+                if (i.action == "fi.toukoursin.overhead.CLEAN") { state.consoleHidden = i.getBooleanExtra("on", true); return }
                 if (i.action == "fi.toukoursin.overhead.REPLAY") { state.skyPass?.let { showPass(it, i.getIntExtra("s", 20).coerceIn(5, 300).toDouble()) }; return }
                 val q = i.getStringExtra("q")?.trim().orEmpty()
                 if (q.isNotEmpty()) { state.question = q; ask(q) }
             }
         }
-        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK").apply { addAction("fi.toukoursin.overhead.REPLAY"); addAction("fi.toukoursin.overhead.RATE") },
+        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK").apply { addAction("fi.toukoursin.overhead.REPLAY"); addAction("fi.toukoursin.overhead.RATE"); addAction("fi.toukoursin.overhead.CLEAN") },
             android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(rx) } }
     }
@@ -410,8 +412,10 @@ fun OverheadStage() {
                 val sc = scene
                 if (sc != null) {
                     val on = state.skyPass != null
-                    attachments.entity("guide")?.let { it.enabled = on && state.guide != null }
-                    for (id in listOf("pass", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on && !(id == "sky-tca" && state.tcaCovered) }
+                    attachments.entity("guide")?.let { it.enabled = on && state.guide != null && !state.consoleHidden }
+                    for (id in listOf("ask", "trace", "sat", "verified", "time", "room")) attachments.entity(id)?.let { it.enabled = !state.consoleHidden }
+                    attachments.entity("pass")?.let { it.enabled = on && !state.consoleHidden }
+                    for (id in listOf("sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on && !(id == "sky-tca" && state.tcaCovered) }
                     for (id in listOf("sky-N", "sky-E", "sky-S", "sky-W")) attachments.entity(id)?.let { it.enabled = on || (state.roomReady && state.skyOpen) }
                     attachments.entity("ceil-cap")?.let { it.enabled = state.roomReady && state.skyOpen }
                     attachments.entity("ceil-sat")?.let { it.enabled = state.roomReady && state.skyOpen && (state.selOnCeiling || state.gazeNorad != null) }

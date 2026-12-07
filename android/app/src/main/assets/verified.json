@@ -256,7 +256,7 @@
  "eye_accuracy_unseen": 0.95,
  "agent_open_questions": 30,
  "agent_open_questions_passed": 27,
- "agent_open_questions_note": "30 questions written by a fresh tester who saw only the task brief, asked to the deployed agent on 2026-12-06 and each checked against Skyfield on current CelesTrak elements (eval/open_questions.json).",
+ "agent_open_questions_note": "30 questions written by a separate AI agent that saw only the task brief, asked to the deployed agent on 2026-12-06 and each checked against Skyfield on current CelesTrak elements (eval/open_questions.json).",
  "payload_test_rows": 160,
  "payload_test_objects": 34,
  "payload_mae_mag": 0.563,
