@@ -585,6 +585,14 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
     out["matching_passes_in_window"] = len(matching)
     ctx.__dict__["pass_total"] = len(matching)
     if tonight_note: out["tonight_note"] = tonight_note
+    age = max([r.get("orbit_data_age_days", 0) for r in res] or [0])
+    if age > 30:
+        out["stale_note"] = ("These passes are %d or more days past the orbit data. Low satellites change orbit (drag, reboosts), so times this far out can be off by hours: "
+                             "do not give pass times or elevations. Say passes this far ahead cannot be predicted reliably, and to ask again within two weeks of the date." % int(age))
+        out["too_far_ahead"] = {"days_past_orbit_data": int(age), "passes_with_todays_data": len(res)}
+        out["passes"] = []
+    elif age > 10:
+        out["stale_note"] = "The orbit data will be %d days old by then: give times as approximate (to the nearest 5 minutes) and say they may shift." % int(age)
     if window_note: out["asked_window_note"] = window_note
     if visible_only:  # the passes that do happen but cannot be seen: the answer when the user only asked when it passes
         nv = [p for p in allp if p["max_el"] >= thr and p["aos"].tt < t0.tt + 1 and not _detail(ctx, cat, i, p)["visible"]][:3]
@@ -690,6 +698,8 @@ def _asked_window(ctx):
         (mm, dd), lab = md
         try:
             d = datetime(now.year + (1 if (mm, dd) < (now.month, now.day) else 0), mm, dd).date()
+            if lab.endswith(" eve"):  # Christmas Eve, New Year's Eve: the evening and night of that date, not the dawn before it
+                return ts.from_datetime(max(now, day(d, 17))).tt, ts.from_datetime(day(d, 17) + timedelta(hours=13)).tt, lab + " (17:00 that evening to 06:00 the next morning)"
             return ts.from_datetime(max(now, day(d))).tt, ts.from_datetime(day(d + timedelta(days=1))).tt, lab + " (the whole local day)"
         except ValueError:
             pass
@@ -804,7 +814,7 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
         return {"time_local": ctx.local(t), "sun_elevation_deg": round(sun_alt, 1), "visible": [],
                 "note": "The sky is too bright: no satellite can be seen by eye until the Sun is 6° below the horizon.",
                 **(_station_night(ctx, cat, t, 0) if re.search(r"\b(tonight|tonite|this evening|overnight)\b", ctx.question or "", re.I)
-                   and re.search(r"brightest|\bbest\b|anything|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
+                   and re.search(r"brightest|\bbest\b|anything|worth|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
                    and not re.search(r"starlink|oneweb|gps|iridium|galileo|glonass|beidou|kuiper", ctx.question or "", re.I) else {})}, "sky too bright"
     el = look_all(cat, ctx, t)
     obs = ctx.topos.at(t).position.km; sun = EARTH.at(t).observe(SUN).position.km
@@ -831,7 +841,7 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
             "method": "estimated magnitude from published photometry or radar size, range, phase and atmospheric extinction; not a measurement",
             "moment_checked": "this is one moment only (" + ctx.local(t) + "), not a whole night",
             **(_station_night(ctx, cat, t, len(rows)) if re.search(r"\b(tonight|tonite|this evening|overnight)\b", ctx.question or "", re.I)
-               and re.search(r"brightest|\bbest\b|anything|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
+               and re.search(r"brightest|\bbest\b|anything|worth|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
                and not re.search(r"starlink|oneweb|gps|iridium|galileo|glonass|beidou|kuiper", ctx.question or "", re.I) else {})}, \
         str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
 
@@ -960,6 +970,10 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0, rises_local: str = ""
              "naked_eye_visible": p["visible"], "range_at_peak_km": round(p["peak_range_km"])}
     if p.get("peak_mag") is not None: drawn["estimated_magnitude_at_brightest"] = round(p["peak_mag"], 1)
     if p["too_far"]: drawn["too_faint_to_see"] = True
+    age = p["tca"].tt - 69.184 / 86400 - jd_of(cat.rows[i]["EPOCH"])
+    if age > 30:  # too far past the orbit data for its times to mean anything
+        return {"ok": True, "drawn_in_room": True, "drawn_pass": {"illustration_only": True, "days_past_orbit_data": int(age)},
+                "note": "Drawn only to show the kind of path it takes. Do not give any time, elevation or magnitude for it: say passes this far ahead cannot be predicted reliably, and to ask again within two weeks of the date."}, "drew an illustrative pass (too far ahead to time)"
     return {"ok": True, "drawn_in_room": True, "drawn_pass": drawn,
             "note": "Your answer must describe this drawn pass, with these times."}, "drew the " + ctx.local(p["aos"]) + " pass" + (" across the room" if ctx.client != "web" else " on the sky chart")
 
@@ -1017,7 +1031,7 @@ Rules:
 - "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
 - A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if shadow_note is set, say it as given (when the satellite appears coming out of Earth's shadow, or vanishes going into it); never say more about the shadow than shadow_note does. If low_pass is set, say it stays low and needs a clear horizon.
 - If set_observer fails, retry once with the place's English name if you know it (東京 is Tokyo); if it still fails, say you could not find the place. Never answer for the previous observer instead. For coordinates ("60.2N 24.9E"), pass them as "60.2, 24.9".
-- If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note, next_visible_note or ambiguous_place_note, follow it.
+- If search_catalog returns a match_note, follow it. If any tool returns a note, asked_window_note, stale_note, tonight_note, next_visible_note or ambiguous_place_note, follow it.
 - When asked_window_note is present, start the answer with Yes only if a pass in the asked time is visible (or, for a "when does it pass" question, exists); otherwise start with No.
 - If a pass has orbit_data_age_days, say the orbit data will be that many days old by then, so its times may shift by minutes.
 - When the user asks when they can see something, call next_passes with visible_only=true and days=10 first. If it returns a pass, draw that one with show_pass. If it returns none, say there is no naked-eye pass in the next 10 days, then call next_passes without visible_only and draw the next pass, saying it will not be visible to the eye.
@@ -1028,6 +1042,7 @@ Rules:
 - "What is overhead" uses whats_overhead with its default 10° unless the user names another elevation; say "above 10°".
 - For "fast-forward N minutes" or "what will it look like at", call set_time with offset_minutes (or iso) and rate 1, then whats_overhead. Use rate above 1 only when the user asks to speed time up, and say the rate.
 - Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at its brightest visible moment beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
+- The eye limits assume a dark site. Whenever you call something visible at an estimated magnitude fainter than 4.5 (a number above 4.5), say it is faint and needs a dark sky away from city lights.
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - For "is anything bright (or visible) at <a time>", call brightest_now with that time. If its visible_count is above 0 the answer is Yes: start with Yes and name the brightest with magnitude, elevation and direction. Never contradict brightest_now: a satellite it lists is up and visible at that moment, so never also say it is not passing then.
 - For "the brightest satellite tonight" (or this evening, or a night you name), besides brightest_now across the night, call next_passes with visible_only=true, days=1 and start at 17:00 local of that night for the ISS (25544) and for the Chinese space station CSS (48274). Compare every magnitude you got and name the brightest one with its time; a visible ISS or CSS pass that night is almost always the brightest.
