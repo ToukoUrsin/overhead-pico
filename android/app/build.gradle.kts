@@ -14,8 +14,8 @@ android {
         applicationId = "fi.toukoursin.overhead"
         minSdk = 35
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.0.3"
+        versionCode = 8
+        versionName = "2.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

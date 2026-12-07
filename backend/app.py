@@ -354,6 +354,20 @@ def t_get_state(ctx, cat, norad: int, time: str = "", offset_minutes: float = 0)
                        if alt.degrees <= 0 else
                        ("%s is geostationary: it stays at %.1f° elevation toward the %s (azimuth %.0f°) from %s, about %d km away, far too faint to see by eye."
                         % (row["OBJECT_NAME"], alt.degrees, compass(az.degrees), az.degrees, ctx.name, dist.km)))
+    if alt.degrees > 0:
+        # Whether the eye can pick it out at this moment, with the same brightness model and eye limit as the passes.
+        sun_alt = (EARTH + ctx.topos).at(t).observe(SUN).apparent().altaz()[0].degrees
+        lim = eye_limit(sun_alt)
+        vis = {"sun_elevation_deg": round(sun_alt, 1), "eye_limit_magnitude": lim}
+        m = None
+        if sunlit:
+            m = magnitude(row["NORAD_CAT_ID"], geo.position.km, ctx.topos.at(t).position.km, EARTH.at(t).observe(SUN).position.km) + extinction(alt.degrees)
+            vis["estimated_magnitude"] = round(m, 1)
+        vis["visible_by_eye_at_this_moment"] = bool(sunlit and lim is not None and m is not None and m <= lim and alt.degrees >= VIS_MIN_EL)
+        vis["why"] = ("sunlit against a dark enough sky and bright enough" if vis["visible_by_eye_at_this_moment"] else
+                      "the sky is too bright" if lim is None else "in Earth's shadow" if not sunlit else
+                      "too low (under %g°)" % VIS_MIN_EL if alt.degrees < VIS_MIN_EL else "too faint for this sky")
+        res["visibility_now"] = vis
     ctx.actions.append({"type": "select", "norad": int(norad)})
     return res, row["OBJECT_NAME"] + ": " + str(round(h)) + " km up, el " + str(round(alt.degrees)) + "° from " + ctx.name
 

@@ -94,6 +94,8 @@ class AppState {
     var tcaCovered by mutableStateOf(false)
     var gazeNorad by mutableStateOf<Int?>(null)
     var gazeWall by mutableStateOf(0f)
+    /** Progress (0-1) of a gaze hold on the selected ceiling satellite; at 1 the agent is asked about it. */
+    var gazeAsk by mutableStateOf(0f)
     /** The selected satellite is sunlit, the sky is dark and it is close enough to see by eye. */
     var selVisible by mutableStateOf(false)
     /** Estimated apparent magnitude of the selected satellite now (NaN when not sunlit). */

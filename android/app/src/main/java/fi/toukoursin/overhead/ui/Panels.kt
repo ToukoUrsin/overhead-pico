@@ -389,7 +389,7 @@ fun CeilSatTag(state: AppState) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(sat.name, color = Ink.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Text("Keep looking to follow it", color = Ink.soft, fontSize = 16.sp)
+            Text("Keep looking to pick it", color = Ink.soft, fontSize = 16.sp)
         }
         return
     }
@@ -411,5 +411,11 @@ fun CeilSatTag(state: AppState) {
             },
             color = if (live?.sunlit == true && dark && state.selVisible) Ink.ok else Ink.soft, fontSize = 16.sp,
         )
+        if (state.gazeAsk > 0f) {
+            Text("Keep looking to ask the agent", color = Ink.soft, fontSize = 15.sp)
+            Box(Modifier.padding(top = 4.dp).width(180.dp).height(4.dp).background(Ink.soft.copy(alpha = 0.25f), RoundedCornerShape(2.dp))) {
+                Box(Modifier.width((180 * state.gazeAsk).dp).height(4.dp).background(Ink.accent, RoundedCornerShape(2.dp)))
+            }
+        }
     }
 }
