@@ -1,0 +1,25 @@
+name: orbital elements mirror
+# CelesTrak does not answer requests from the backend's host, so a copy of its "active" catalogue is kept here
+# (one download every 6 hours, within CelesTrak's one-per-2-hours rule) and the backend reads it from the elements branch.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the active catalogue from CelesTrak
+        run: |
+          curl -sSf --retry 3 --retry-delay 20 -A "overhead-demo/1.0 (hackathon project)" -o active.json "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=json"
+          python3 -c "import json; d=json.load(open('active.json')); assert len(d) > 1000, len(d); print(len(d), 'objects')"
+          date -u +%Y-%m-%dT%H:%M:%SZ > fetched.txt
+          gzip -9 active.json
+      - name: Publish to the elements branch (one commit, history not kept)
+        run: |
+          git init -q -b elements pub && mv active.json.gz fetched.txt pub/ && cd pub
+          git config user.name "overhead-mirror" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -q -m "CelesTrak active catalogue, fetched $(cat fetched.txt)"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" elements
