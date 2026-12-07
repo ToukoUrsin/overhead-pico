@@ -123,6 +123,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
     /** Always-enabled twin of [sky] for UI attachments (attachments under a disabled parent never show). */
     val skyUi = Entity().apply { setName("skyUi") }
     private lateinit var horizon: Meshes.LineStrip
+    private var horizonEntity: ModelEntity? = null
     private lateinit var arc: Meshes.Ribbon
     private lateinit var arcEntity: ModelEntity
     lateinit var passMarker: ModelEntity
@@ -191,7 +192,7 @@ class OrbitScene(private val context: Context, private val state: AppState) {
             ring[i * 3] = (sin(a) * SKY_RADIUS_M).toFloat(); ring[i * 3 + 1] = -0.25f; ring[i * 3 + 2] = (-cos(a) * SKY_RADIUS_M).toFloat()
         }
         horizon.update(ring, 96)
-        sky.addChild(ModelEntity(horizon.mesh, unlit(1f, 1f, 1f, 0.14f, BlendingMode.TRANSPARENT)))
+        horizonEntity = ModelEntity(horizon.mesh, unlit(1f, 1f, 1f, 0.14f, BlendingMode.TRANSPARENT)).also { sky.addChild(it) }
         arc = Meshes.Ribbon("pass-arc", 96)
         arcEntity = ModelEntity(arc.mesh, unlit(1f, 0.78f, 0.3f, 0.85f, BlendingMode.TRANSPARENT))
         sky.addChild(arcEntity)
@@ -343,10 +344,12 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         val ring = FloatArray(96 * 3)
         for (i in 0 until 96) skyPoint(360.0 * i / 96, 0.0, ring, i * 3)
         horizon.update(ring, 96)
+        // In a room the walls are the horizon; a drawn ring there only reads as a stray line across them.
+        horizonEntity?.enabled = skyRoom.room == null
         val tmp = FloatArray(3)
         for ((k, e) in compassLabels.withIndex()) {
             e ?: continue
-            skyPoint(90.0 * k, 6.0, tmp, 0)
+            skyPoint(90.0 * k, 6.0, tmp, 0, onWalls = true)
             val x = tmp[0] * 0.95f; val y = tmp[1]; val z = tmp[2] * 0.95f
             e.place(Vector3(x, y, z)); e.turn(yawQuat(atan2(-x, -z)))
         }
@@ -519,14 +522,12 @@ class OrbitScene(private val context: Context, private val state: AppState) {
         return d
     }
 
-    fun skyPoint(azDeg: Double, elDeg: Double, out: FloatArray, o: Int) {
+    fun skyPoint(azDeg: Double, elDeg: Double, out: FloatArray, o: Int, onWalls: Boolean = false) {
         val az = azDeg * PI / 180; val el = elDeg * PI / 180
         if (skyRoom.room != null) {
             // On the room: where this direction from the head meets the ceiling or a wall.
             val lx = (cos(el) * sin(az)).toFloat(); val ly = sin(el).toFloat(); val lz = (-cos(el) * cos(az)).toFloat()
-            var t = skyRoom.castLocal(lx, ly, lz, false)
-            if (t < 0) t = SKY_RADIUS_M
-            val k = t * 0.97f
+            val k = (if (onWalls) skyRoom.castLocal(lx, ly, lz, false).let { if (it < 0) SKY_RADIUS_M else it } else skyRoom.smoothDist(lx, ly, lz)) * 0.97f
             out[o] = lx * k; out[o + 1] = ly * k; out[o + 2] = lz * k
             return
         }

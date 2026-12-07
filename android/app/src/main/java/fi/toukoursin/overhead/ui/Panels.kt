@@ -341,7 +341,7 @@ fun PassPanel(state: AppState, onReplay: () -> Unit, onClose: () -> Unit, onSetN
 fun RoomPanel(state: AppState, onNorthWall: () -> Unit, onRescan: () -> Unit) {
     Card(560.dp) {
         Eyebrow("Your room")
-        Body(state.roomStatus, Ink.ink, 18)
+        Body(state.roomStatus.replace("{place}", state.observer.name), Ink.ink, 18)
         if (state.roomSummary.isNotEmpty()) Body("PICO scene understanding: " + state.roomSummary, Ink.soft, 14)
         if (state.roomReady) {
             when {

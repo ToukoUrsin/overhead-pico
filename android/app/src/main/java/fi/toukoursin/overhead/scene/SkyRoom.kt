@@ -81,8 +81,34 @@ class SkyRoom(private val context: Context, private val state: AppState, private
     private var selMag = Double.NaN
     private var magLimit: Double? = null
     private var sunE = DoubleArray(3)
-    private val backdrops = ArrayList<Pair<ModelEntity, UnlitMaterial>>()
-    private val rims = ArrayList<ModelEntity>()
+    /** Sky backdrop on each ceiling: a solid core and rings that fade out toward the ceiling's edge (material, alpha factor). */
+    private val backdrops = ArrayList<Pair<UnlitMaterial, Float>>()
+    /** One group per ceiling, origin at its centre, so the opening can grow it from the middle. */
+    private val skyGroups = ArrayList<Entity>()
+    private var roomAt = 0L
+    private var revealPending = false
+    private var revealArmed = true
+    private var revealT0 = -1L
+    val revealing get() = revealT0 > 0 || revealPending
+    private var ceilY = Float.NaN
+    private var wallR = 2.5f
+    // Trails: where each sunlit satellite went in the last few minutes of sky time, drawn when the clock runs fast.
+    private val trailK = 8
+    private var lastJd = 0.0
+    private val trailCap = 3000
+    private val trails = Array(trailK) { Meshes.Segments("trail-" + it, trailCap) }
+    private val trailMats = Array(trailK) { unlit(1f, 0.83f, 0.52f, 0.6f, BlendingMode.TRANSPARENT) }
+    private val trailPos = Array(trailK) { FloatArray(trailCap * 6) }
+    private val trailN = IntArray(trailK)
+    private val trailId = LongArray(trailK) { Long.MIN_VALUE }
+    private val trailShown = BooleanArray(trailK)
+    private var trailCur = 0
+    private var trailNow = 0L
+    private var frameNo = 0
+    private val prevPos = FloatArray(100000 * 3)
+    private val prevFrame = IntArray(100000) { -10 }
+    @Volatile private var trailsOn = false
+    @Volatile private var trailMax2 = 0.09f
     /** Detected walls the user can tap to say which way is north. */
     val wallEntities = HashMap<Entity, RoomPlane>()
     private val wallMats = HashMap<Entity, UnlitMaterial>()
@@ -112,6 +138,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         for ((k, c) in starClouds.withIndex()) sc.ceil.addChild(ModelEntity(c.mesh, unlit(starColors[k][0], starColors[k][1], starColors[k][2])))
         sc.ceil.addChild(ModelEntity(con.mesh, unlit(0.35f, 0.48f, 0.85f, 0.7f, BlendingMode.TRANSPARENT)))
         sc.ceil.addChild(ModelEntity(dim.mesh, unlit(0.42f, 0.48f, 0.58f)))
+        for (k in 0 until trailK) sc.ceil.addChild(ModelEntity(trails[k].mesh, trailMats[k]))
         sc.ceil.addChild(ModelEntity(lit.mesh, unlit(1f, 0.86f, 0.55f)))
         val dot = MeshResource.createSphere(0.009f)
         repeat(40) {
@@ -130,28 +157,55 @@ class SkyRoom(private val context: Context, private val state: AppState, private
 
     /** Rebuilds the meshes for a new view of the room (main thread). */
     fun setRoom(r: Room) {
-        for ((e, _) in backdrops) e.destroy(true)
-        backdrops.clear()
-        for (e in rims) e.destroy(true)
-        rims.clear()
+        for (g in skyGroups) g.destroy(true)
+        skyGroups.clear(); backdrops.clear()
         for (e in wallEntities.keys) e.destroy(true)
         wallEntities.clear(); wallMats.clear()
         room = r
         val head = sc.headPos
+        // The sky fades out over the last ~35 cm before the ceiling's edge instead of stopping at a hard line: the detected
+        // plane and the room the user sees rarely match to the centimetre, and a hard edge then spills onto the wall.
+        val insets = floatArrayOf(0.05f, 0.12f, 0.2f, 0.28f, 0.37f)
+        val ringAlpha = floatArrayOf(0.1f, 0.3f, 0.55f, 0.8f)
         for ((k, p) in r.ceilings.withIndex()) {
             if (!p.horizontal) continue
             val s = if ((head.x - p.c[0]) * p.normal[0] + (head.y - p.c[1]) * p.normal[1] + (head.z - p.c[2]) * p.normal[2] > 0) 1f else -1f
-            val pts = FloatArray(p.world.size)
-            for (i in 0 until p.n) for (j in 0..2) pts[i * 3 + j] = p.world[i * 3 + j] + p.normal[j] * s * 0.01f
-            val mat = unlit(0.035f, 0.065f, 0.2f, 0.9f, BlendingMode.TRANSPARENT)
-            val e = ModelEntity(Meshes.polygon("ceiling-sky-" + k, pts, p.tris), mat)
-            worldRoot.addChild(e); backdrops.add(e to mat)
-            val rim = Meshes.LineStrip("ceiling-rim-" + k, p.n, loop = true)
-            for (i in 0 until p.n) for (j in 0..2) pts[i * 3 + j] = p.world[i * 3 + j] + p.normal[j] * s * 0.03f
-            rim.update(pts, p.n)
-            val re = ModelEntity(rim.mesh, unlit(0.6f, 0.75f, 1f, 0.85f, BlendingMode.TRANSPARENT))
-            worldRoot.addChild(re); rims.add(re)
+            val g = Entity().apply { setName("ceiling-sky-" + k) }
+            worldRoot.addChild(g)
+            g.place(Vector3(p.c[0] + p.normal[0] * s * 0.01f, p.c[1] + p.normal[1] * s * 0.01f, p.c[2] + p.normal[2] * s * 0.01f))
+            fun inset(i: Int, q: Float, out: FloatArray, o: Int) {
+                val dx = p.world[i * 3] - p.c[0]; val dy = p.world[i * 3 + 1] - p.c[1]; val dz = p.world[i * 3 + 2] - p.c[2]
+                val d = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-3f)
+                val f = (1f - q / d).coerceAtLeast(0.3f)
+                out[o] = dx * f; out[o + 1] = dy * f; out[o + 2] = dz * f
+            }
+            val core = FloatArray(p.n * 3)
+            for (i in 0 until p.n) inset(i, insets.last(), core, i * 3)
+            val coreTris = IntArray(p.tris.size * 2)
+            for (t in p.tris.indices) coreTris[t] = p.tris[t]
+            for (t in 0 until p.tris.size / 3) { coreTris[p.tris.size + t * 3] = p.tris[t * 3]; coreTris[p.tris.size + t * 3 + 1] = p.tris[t * 3 + 2]; coreTris[p.tris.size + t * 3 + 2] = p.tris[t * 3 + 1] }
+            val cm = unlit(0.035f, 0.065f, 0.2f, 0.95f, BlendingMode.TRANSPARENT)
+            g.addChild(ModelEntity(Meshes.polygon("ceiling-core-" + k, core, coreTris), cm)); backdrops.add(cm to 1f)
+            for (ri in ringAlpha.indices) {
+                val pts = FloatArray(p.n * 6)
+                for (i in 0 until p.n) { inset(i, insets[ri], pts, i * 3); inset(i, insets[ri + 1], pts, (p.n + i) * 3) }
+                val idx = IntArray(p.n * 12)
+                for (i in 0 until p.n) {
+                    val a = i; val b = (i + 1) % p.n; val o = i * 12
+                    intArrayOf(a, b, p.n + b, a, p.n + b, p.n + a, a, p.n + b, b, a, p.n + a, p.n + b).copyInto(idx, o)
+                }
+                val m = unlit(0.035f, 0.065f, 0.2f, 0.95f * ringAlpha[ri], BlendingMode.TRANSPARENT)
+                g.addChild(ModelEntity(Meshes.polygon("ceiling-ring-" + k + "-" + ri, pts, idx), m)); backdrops.add(m to ringAlpha[ri])
+            }
+            skyGroups.add(g)
         }
+        // For the drawn pass: the main ceiling's height and the usual distance to the walls, so the arc can run on one
+        // smooth surface (no kink where the ceiling meets a wall when it is seen from beside the head).
+        ceilY = r.ceilings.maxByOrNull { it.width * it.height }?.c?.get(1) ?: Float.NaN
+        val ds = (0 until 16).map { k -> val a = k * PI / 8; r.cast(head.x, head.y, head.z, sin(a).toFloat(), 0f, cos(a).toFloat(), r.walls) }.filter { it > 0.4f }.sorted()
+        wallR = if (ds.isNotEmpty()) ds[ds.size / 2].coerceIn(1.2f, 4f) else 2.5f
+        if (revealArmed && skyGroups.isNotEmpty()) { revealArmed = false; revealPending = true; roomAt = System.currentTimeMillis(); Log.i("Overhead", "ceiling reveal armed") }
+        if (revealPending) for (g in skyGroups) g.scaleTo(0.02f)
         for ((k, p) in r.walls.withIndex()) {
             if (p.width < 0.6f || p.height < 0.6f) continue
             val inward = (head.x - p.c[0]) * p.normal[0] + (head.z - p.c[2]) * p.normal[2] > 0
@@ -171,7 +225,7 @@ class SkyRoom(private val context: Context, private val state: AppState, private
             worldRoot.addChild(e)
             wallEntities[e] = p; wallMats[e] = wm
         }
-        sc.ceil.enabled = r.ceilings.isNotEmpty()
+        sc.ceil.enabled = r.ceilings.isNotEmpty() && !revealPending
         placeCaption()
         Log.i("Overhead", "room: " + r.summary() + "; ceilings " + r.ceilings.size + ", walls " + r.walls.size + ", tables " + r.tables.size)
     }
@@ -261,6 +315,18 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         val g0 = DoubleArray(3); Astro.temeToEcef(sun[0], sun[1], sun[2], gm, g0); sunE = g0
         selNorad = selected ?: -1
         selPos = null; selLit = false; selMag = Double.NaN
+        frameNo++
+        trailsOn = state.rate >= 30f && !state.isLive
+        trailMax2 = (0.3f * maxOf(1f, state.rate / 60f)).let { it * it }
+        // Buckets of wall time, so a trail is ~5 s of motion at any speed; the sky clock jumping back clears them.
+        val id = System.currentTimeMillis() / 600L
+        // A clock jump (set time, Now, a replay) would draw one long false streak per satellite: drop the history instead.
+        val stepS = (jd - lastJd) * 86400.0
+        if (stepS < 0 || stepS > state.rate * 1.5 + 2) { for (b in 0 until trailK) { trailN[b] = 0; trailId[b] = Long.MIN_VALUE }; frameNo++ }
+        lastJd = jd
+        trailNow = id
+        trailCur = Math.floorMod(id, trailK.toLong()).toInt()
+        if (trailId[trailCur] != id) { trailId[trailCur] = id; trailN[trailCur] = 0 }
         litN = 0; dimN = 0; candN = 0
         starN.fill(0); conN = 0
         val limit = when { sunEl < -12 -> 5.0f; sunEl < -6 -> 3.0f; sunEl < -1 -> 1.0f; else -> -9f }
@@ -322,6 +388,19 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         val sunlit = magLimit != null && Astro.sunlit(rx, ry, rz, sun)
         val mag = if (sunlit) Brightness.apparent(norad, ex, ey, rz, ox, oy, oz, sunE) + Brightness.extinction(ly.toDouble()) else Double.NaN
         val isLit = sunlit && mag <= magLimit!! && ly > 0.0872f // 5° up: lower is lost in haze and buildings, as on the backend
+        if (trailsOn && sunlit && norad in 0 until 100000) {
+            val q = norad * 3
+            if (prevFrame[norad] == frameNo - 1) {
+                val ddx = px - prevPos[q]; val ddy = py - prevPos[q + 1]; val ddz = pz - prevPos[q + 2]
+                val n = trailN[trailCur]
+                if (n < trailCap && ddx * ddx + ddy * ddy + ddz * ddz < trailMax2) {
+                    val o = n * 6; val tp = trailPos[trailCur]
+                    tp[o] = prevPos[q]; tp[o + 1] = prevPos[q + 1]; tp[o + 2] = prevPos[q + 2]; tp[o + 3] = px; tp[o + 4] = py; tp[o + 5] = pz
+                    trailN[trailCur] = n + 1
+                }
+            }
+            prevPos[q] = px; prevPos[q + 1] = py; prevPos[q + 2] = pz; prevFrame[norad] = frameNo
+        }
         if (isLit) {
             if (litN < 1500) { litPos[litN * 3] = px; litPos[litN * 3 + 1] = py; litPos[litN * 3 + 2] = pz; litN++ }
         } else if (dimN < 5000) { dimPos[dimN * 3] = px; dimPos[dimN * 3 + 1] = py; dimPos[dimN * 3 + 2] = pz; dimN++ }
@@ -373,8 +452,39 @@ class SkyRoom(private val context: Context, private val state: AppState, private
         // Sky colour follows the Sun: night blue-black, twilight, daylight blue.
         val f = ((sunEl + 12.0) / 12.0).coerceIn(0.0, 1.0).toFloat()
         val rr = 0.035f + f * 0.28f; val gg = 0.065f + f * 0.49f; val bb = 0.2f + f * 0.67f
-        for ((_, mat) in backdrops) mat.setBaseColor(Color4(rr, gg, bb, 0.9f))
+        for ((mat, a) in backdrops) mat.setBaseColor(Color4(rr, gg, bb, 0.95f * a))
+        for (b in 0 until trailK) {
+            val age = trailNow - trailId[b]
+            if (!trailsOn || age < 0 || age >= trailK) {
+                if (trailShown[b]) { trails[b].update(trailPos[b], 0, 0.003f); trailShown[b] = false }
+                continue
+            }
+            if (b == trailCur || !trailShown[b]) { trails[b].update(trailPos[b], trailN[b], 0.0032f); trailShown[b] = true }
+            trailMats[b].setBaseColor(Color4(1f, 0.83f, 0.52f, 0.7f * (1f - (age.toFloat() + 0.5f) / trailK)))
+        }
         state.ceilLit = litN; state.ceilDim = dimN; state.ceilStars = starN.sum(); state.sunEl = sunEl
+    }
+
+    /** Opens the ceiling onto the sky from its middle, the first time the user looks up (or after 25 s). Main thread. */
+    fun animate(now: Long, lookingUp: Boolean) {
+        if (revealPending && (lookingUp || now - roomAt > 25000)) { revealPending = false; revealT0 = now; Log.i("Overhead", "ceiling reveal " + (if (lookingUp) "on look-up" else "on timer")) }
+        if (revealT0 <= 0) return
+        val t = ((now - revealT0) / 2600f).coerceIn(0f, 1f)
+        val e = 1f - (1f - t) * (1f - t) * (1f - t)
+        for (g in skyGroups) g.scaleTo(0.02f + 0.98f * e)
+        if (t > 0.35f && !sc.ceil.enabled && room?.ceilings?.isNotEmpty() == true) sc.ceil.enabled = true
+        if (t > 0.6f && !state.skyOpen) state.skyOpen = true
+        if (t >= 1f) revealT0 = -1L
+    }
+
+    /** Distance along a sky-local direction to one smooth surface: the ceiling plane overhead, blending into a cylinder
+     *  at the usual wall distance near the horizon. The pass arc runs on it, so it never kinks at a ceiling-wall seam. */
+    fun smoothDist(lx: Float, ly: Float, lz: Float): Float {
+        val h = ceilY - hy
+        if (ceilY.isNaN() || h < 0.2f || ly <= 0.01f) return wallR
+        val tc = (h / ly).toDouble()
+        val p = 6.0
+        return Math.pow(Math.pow(tc, -p) + Math.pow(wallR.toDouble(), -p), -1.0 / p).toFloat()
     }
 
     /** Rotation that turns a panel at sky-local (x, y, z) to face the head at the origin, tilted for overhead reading. */

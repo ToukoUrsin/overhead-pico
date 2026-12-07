@@ -173,8 +173,10 @@ class Room(val planes: List<RoomPlane>, head: Vector3) {
         .minByOrNull { hypot(it.c[0] - fx, it.c[2] - fz) }
 
     fun summary(): String {
-        val counts = planes.groupingBy { it.label }.eachCount()
-        return counts.entries.sortedByDescending { it.value }.joinToString(", ") { it.key.lowercase() + " " + it.value }
+        // What the sky actually uses, not every fragment the headset reported.
+        val w = walls.count { it.width >= 0.6f && it.height >= 0.6f }
+        val c = ceilings.size
+        return (if (c == 1) "1 ceiling" else "$c ceilings") + " and " + (if (w == 1) "1 wall" else "$w walls") + " in use, from " + planes.size + " surfaces found"
     }
 
     companion object {

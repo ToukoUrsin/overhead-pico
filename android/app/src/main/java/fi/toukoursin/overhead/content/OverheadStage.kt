@@ -193,17 +193,22 @@ fun OverheadStage() {
     }
 
     // Test hooks: `adb shell am broadcast -a fi.toukoursin.overhead.ASK --es q "..."` asks like the text field;
+    // `-a fi.toukoursin.overhead.RATE --ef r 60 [--el t <epoch ms>]` sets the sky clock;
     // `-a fi.toukoursin.overhead.REPLAY [--ei s 45]` replays the drawn pass like the "Replay pass" button (in s seconds, default 20).
     // Guarded by the DUMP permission, which only the adb shell holds, so other apps cannot send it.
     DisposableEffect(Unit) {
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
+                if (i.action == "fi.toukoursin.overhead.RATE") {
+                    val t = i.getLongExtra("t", 0L)
+                    state.setSim(if (t > 0) t else state.simMillis(), i.getFloatExtra("r", 1f).coerceIn(1f, 600f)); return
+                }
                 if (i.action == "fi.toukoursin.overhead.REPLAY") { state.skyPass?.let { showPass(it, i.getIntExtra("s", 20).coerceIn(5, 300).toDouble()) }; return }
                 val q = i.getStringExtra("q")?.trim().orEmpty()
                 if (q.isNotEmpty()) { state.question = q; ask(q) }
             }
         }
-        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK").apply { addAction("fi.toukoursin.overhead.REPLAY") },
+        ContextCompat.registerReceiver(context, rx, IntentFilter("fi.toukoursin.overhead.ASK").apply { addAction("fi.toukoursin.overhead.REPLAY"); addAction("fi.toukoursin.overhead.RATE") },
             android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(rx) } }
     }
@@ -323,7 +328,7 @@ fun OverheadStage() {
                     state.roomSummary = room.summary()
                     state.roomReady = room.ceilings.isNotEmpty()
                     if (seated) { state.onTable = true; state.placement = "Globe seated on your table (PICO plane detection)" }
-                    state.roomStatus = if (state.roomReady) "Look up: your ceiling is open to the real sky over " + state.observer.name + "." +
+                    state.roomStatus = if (state.roomReady) "Look up: your ceiling is open to the real sky over {place}." +
                         (if (seated) " The globe is on your table." else "")
                     else "No ceiling found yet: the sky is drawn as a dome around you."
                     state.skyPass?.let { p -> state.catalog?.let { sc.showSkyPass(it, p) } }
@@ -341,9 +346,10 @@ fun OverheadStage() {
         var wallE: Entity? = null
         var wallSince = 0L; var satN = -1; var satSince = 0L
         while (true) {
-            delay(120)
+            delay(if (sc.skyRoom.revealing) 16 else 120)
             val now = System.currentTimeMillis()
             val gw = sc.gaze()
+            if (sc.skyRoom.revealing) sc.skyRoom.animate(now, gw != null && gw[4] > 0.55f)
             if (state.northWall) {
                 val e = gw?.let { sc.skyRoom.wallAt(it) }
                 if (e == null || e != wallE) { wallE = e; wallSince = now }
@@ -373,7 +379,11 @@ fun OverheadStage() {
                         Log.i(TAG, "tap target=" + v.targetEntity + " kind=" + v.interactionKind)
                         val e = v.targetEntity ?: return@detectSpatialTapGesture
                         sc.markerNorad[e]?.let { state.selected = it }
-                        sc.skyRoom.poolNorad[e]?.let { state.selected = it; Log.i(TAG, "ceiling pick " + it) }
+                        sc.skyRoom.poolNorad[e]?.let { n ->
+                            state.selected = n; Log.i(TAG, "ceiling pick " + n)
+                            val name = state.catalog?.byNorad(n)?.name
+                            if (name != null && !state.asking) ask("What is " + name + ", and when can I next see it from here?")
+                        }
                         if (sc.skyRoom.wallEntities.containsKey(e)) northFromWall(sc, e)
                     }
                 }
@@ -402,9 +412,9 @@ fun OverheadStage() {
                     val on = state.skyPass != null
                     attachments.entity("guide")?.let { it.enabled = on && state.guide != null }
                     for (id in listOf("pass", "sky-aos", "sky-tca", "sky-los")) attachments.entity(id)?.let { it.enabled = on && !(id == "sky-tca" && state.tcaCovered) }
-                    for (id in listOf("sky-N", "sky-E", "sky-S", "sky-W")) attachments.entity(id)?.let { it.enabled = on || state.roomReady }
-                    attachments.entity("ceil-cap")?.let { it.enabled = state.roomReady }
-                    attachments.entity("ceil-sat")?.let { it.enabled = state.roomReady && (state.selOnCeiling || state.gazeNorad != null) }
+                    for (id in listOf("sky-N", "sky-E", "sky-S", "sky-W")) attachments.entity(id)?.let { it.enabled = on || (state.roomReady && state.skyOpen) }
+                    attachments.entity("ceil-cap")?.let { it.enabled = state.roomReady && state.skyOpen }
+                    attachments.entity("ceil-sat")?.let { it.enabled = state.roomReady && state.skyOpen && (state.selOnCeiling || state.gazeNorad != null) }
                 }
             },
         ) { content, attachments ->

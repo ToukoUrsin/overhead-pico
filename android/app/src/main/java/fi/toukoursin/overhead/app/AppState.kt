@@ -28,6 +28,8 @@ class AppState {
     private var anchorReal by mutableLongStateOf(System.currentTimeMillis())
     var rate by mutableFloatStateOf(1f)
         private set
+    /** The ceiling has opened onto the sky (after the first look up). */
+    var skyOpen by mutableStateOf(false)
     var clockTick by mutableLongStateOf(0L)
 
     fun simMillis(now: Long = System.currentTimeMillis()): Long = anchorSim + ((now - anchorReal) * rate).toLong()
