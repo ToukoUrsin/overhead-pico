@@ -622,6 +622,13 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
             row0["OBJECT_NAME"] + " is geostationary: el %.0f° %s" % (fo["elevation_deg"], fo["direction"])
     days = max(0.1, min(float(days or 2), 10)); limit = max(1, min(int(limit or 5), 10))
     thr = 10.0 if min_max_elevation_deg is None else max(0.0, float(min_max_elevation_deg))
+    overhead_ask = bool(re.search(r"right over|directly over|straight up|overhead|over my head", ctx.question or "", re.I)) and not look_back \
+        and not _asked_window(ctx) and not TONIGHT_Q.search(ctx.question or "")
+    first_call = int(norad) not in ctx.__dict__.setdefault("np_called", set())
+    ctx.__dict__["np_called"].add(int(norad))
+    if overhead_ask:  # "right over me": the highest pass of the next 10 days, and when the user wants to see it, the highest visible one
+        days, limit = 10.0, max(limit, 10)
+        if first_call and not visible_only and SEE_Q.search(ctx.question or ""): visible_only = True
     t0 = parse_local(ctx, start) if start else ctx.t
     if t0.tt < ctx.t.tt: t0 = ctx.t
     win = None if look_back else _asked_window(ctx)
@@ -633,11 +640,11 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         t0 = ctx.t - days
         ps = [p for p in _passes(ctx, cat, i, t0, days, thr, 60, bool(visible_only)) if p["aos"].tt < ctx.t.tt][-limit:][::-1]
     else:
-        ps = _passes(ctx, cat, i, t0, days, thr, limit, bool(visible_only))
+        ps = _passes(ctx, cat, i, t0, days, thr, 60 if overhead_ask else limit, bool(visible_only))
     overhead_q = bool(re.search(r"right over|directly over|straight up|overhead|over my head", ctx.question or "", re.I)) and len(ps) > 1
-    if overhead_q:  # the user wants the pass closest to the zenith: put it first, so pass_index 0 is the one to draw
+    if overhead_q:  # the user wants the pass closest to the zenith: put it first (of every pass in the window), then the rest in time order
         top = max(range(len(ps)), key=lambda k: ps[k]["max_el"])
-        ps = [ps[top]] + ps[:top] + ps[top + 1:]
+        ps = ([ps[top]] + ps[:top] + ps[top + 1:])[:limit]
     ctx.passes[int(norad)] = ps
     _remember(ctx, norad, ps)
     res = [{"aos_utc": p["aos"].utc_iso(), "aos_local": ctx.local(p["aos"]), "tca_local": ctx.local(p["tca"]),
@@ -672,6 +679,11 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         window_note = ("The user asked about %s: %s to %s. %d of the passes listed fall in it (in_asked_window=true). If none does, the answer for %s is No: "
                        "say that first, then give the next %spass after it with its date; never present a pass outside it as %s."
                        % (wlab, ctx.local(ts.tt_jd(wlo)), ctx.local(ts.tt_jd(whi)), k_in, wlab, "visible " if visible_only else "", wlab))
+        first_in = next((r for r in res if r["in_asked_window"]), None)
+        if ctx.__dict__.get("small_hours") and first_in:
+            window_note = ("It is %s, still night, so the user's 'tomorrow morning' is the morning about to start. Start the answer with the pass rising %s "
+                           "(call it this morning, with its date, in about %d hours); a pass on the following morning may follow it. " % (
+                               ctx.__dict__["small_hours"], first_in["aos_local"].replace(" today", ""), max(1, round(first_in["starts_in_min"] / 60)))) + window_note
         if res and k_in == 0:
             window_note += " The first pass listed is outside %s; if it is soon after (for example after midnight), say it falls on its own date, not in %s." % (wlab, wlab)
     ctx.actions.append({"type": "select", "norad": int(norad)})
@@ -737,7 +749,7 @@ def t_next_passes(ctx, cat, norad: int, days: float = 2, min_max_elevation_deg: 
         hi_i = max(range(len(res)), key=lambda k: res[k]["max_elevation_deg"])
         out["highest_in_list"] = {"pass_index": hi_i, "rises_local": res[hi_i]["aos_local"], "peak_deg": res[hi_i]["max_elevation_deg"]}
         if overhead_q:
-            out["overhead_question"] = ("The user asked for a pass right overhead, so the highest pass is listed first (pass_index 0: rises %s, peak %.0f°); the rest follow in time order. Draw and give pass_index 0."
+            out["overhead_question"] = ("The user asked for a pass right overhead, so the highest pass is listed first (pass_index 0: rises %s, peak %.0f°); the rest follow in time order. Start your answer with pass_index 0 (its day, times and peak elevation); mention another pass only after it."
                                         % (res[0]["aos_local"], res[0]["max_elevation_deg"]))
     if len(matching) <= 60:
         vis = [p for p in matching if _detail(ctx, cat, i, p)["visible"]]
@@ -822,6 +834,11 @@ def _asked_window(ctx):
     elif re.search(r"\bthis weekend\b", q):
         sat = now.date() + timedelta(days=(5 - now.weekday()) % 7)
         lo, hi, lab = max(now, day(sat)), day(sat + timedelta(days=2)), "this weekend"
+    elif re.search(r"\btomorrow (morning|before dawn)\b", q) and now.hour < 5:
+        # Asked in the small hours, "tomorrow morning" is the morning about to start (after the user's night), not the day after.
+        lo, hi = max(now, day(now.date(), 4)), day(now.date(), 12)
+        lab = "tomorrow morning (asked at %s, still night: the morning about to start, %s; say that date)" % (now.strftime("%H:%M"), now.strftime("%a %d %b"))
+        ctx.__dict__["small_hours"] = now.strftime("%H:%M")
     elif re.search(r"\btomorrow (morning|before dawn)\b", q):
         lo, hi, lab = day(tm, 4), day(tm, 12), "tomorrow morning"
     elif re.search(r"\btomorrow (evening|night)\b", q):
@@ -990,6 +1007,7 @@ def _checks_at(ctx, cat, moments, min_elevation_deg):
     return out
 
 
+SEE_Q = re.compile(r"\b(see|seen|spot|watch|visible|naked[- ]eye|by eye)\b|\b(sehen|sichtbar|voir|visible|ver|vedere|visibile)\b", re.I)
 TONIGHT_Q = re.compile(r"\b(tonight|tonite|this evening|overnight)\b|heute (abend|nacht)|ce soir|cette nuit|esta noche|stanotte|stasera|hoje à noite|esta noite", re.I)
 
 
@@ -1077,6 +1095,50 @@ def t_brightest_now(ctx, cat, min_elevation_deg: float = 10, limit: int = 8, tim
                and re.search(r"brightest|\bbest\b|anything|worth|what (can|could) i see|what'?s visible|what is visible", ctx.question or "", re.I)
                and not re.search(r"starlink|oneweb|gps|iridium|galileo|glonass|beidou|kuiper", ctx.question or "", re.I) else {})}, \
         str(len(rows)) + " bright enough to see (of " + str(lit) + " sunlit)"
+
+
+def _cross_fine(tt, alt, level, down=True, after=None):
+    """The first moment the Sun crosses this elevation (interpolated between the 3-minute samples), after the given TT."""
+    for k in range(1, len(alt)):
+        if after is not None and tt[k].tt <= after: continue
+        if (alt[k - 1] > level >= alt[k]) if down else (alt[k - 1] < level <= alt[k]):
+            f = (level - alt[k - 1]) / (alt[k] - alt[k - 1])
+            return ts.tt_jd(tt[k - 1].tt + f * (tt[k].tt - tt[k - 1].tt))
+    return None
+
+
+def t_sun_times(ctx, cat, date: str = ""):
+    """Sunset, the ends of twilight and sunrise at the observer: when the sky is dark enough to see satellites by eye."""
+    z = _zone(ctx)
+    now = datetime.fromisoformat(ctx.t.utc_iso().replace("Z", "+00:00")).astimezone(z)
+    if date:
+        d = datetime.fromisoformat(parse_local(ctx, date[:10] + "T12:00").utc_iso().replace("Z", "+00:00")).astimezone(z).date()
+    else:
+        d = now.date()
+        if now.hour < 12:  # before this morning's sunrise: the night that is ending, and its dawn
+            tt, alt = _sun_track(ctx, d - timedelta(days=1))
+            rise = _cross_fine(tt, alt, -0.833, False, after=ctx.t.tt - 0.5)
+            if rise is None or rise.tt > ctx.t.tt: d = d - timedelta(days=1)
+    tt, alt = _sun_track(ctx, d)
+    hm = lambda x: ctx.local(x) if x is not None else None
+    ev = {lv: _cross_fine(tt, alt, lv, True) for lv in (-0.833, -6.0, -12.0, -18.0)}
+    mo = {lv: _cross_fine(tt, alt, lv, False, after=(ev[-0.833].tt if ev[-0.833] is not None else None)) for lv in (-18.0, -12.0, -6.0, -0.833)}
+    sun_now = float((EARTH + ctx.topos).at(ctx.t).observe(SUN).apparent().altaz()[0].degrees)
+    res = {"observer": ctx.name, "now_local": ctx.local(ctx.t), "sun_elevation_now_deg": round(sun_now, 1),
+           "dark_enough_for_bright_satellites_now": sun_now < -6, "night_of": d.strftime("%a %d %b"),
+           "sunset_local": hm(ev[-0.833]), "civil_twilight_ends_local": hm(ev[-6.0]), "nautical_twilight_ends_local": hm(ev[-12.0]),
+           "astronomical_twilight_ends_local": hm(ev[-18.0]), "astronomical_dawn_local": hm(mo[-18.0]), "nautical_dawn_local": hm(mo[-12.0]),
+           "civil_dawn_local": hm(mo[-6.0]), "sunrise_local": hm(mo[-0.833]),
+           "note": ("Bright satellites (the ISS, magnitude about 3 or brighter) can be seen by eye from the end of civil twilight (Sun 6° below the horizon) "
+                    "until civil dawn; fainter ones need the end of nautical twilight (Sun 12° below). Low satellites such as the ISS are sunlit, and so visible, "
+                    "mainly in the first hours after dusk and the last hours before dawn. Answer with these times: when it gets dark enough (civil_twilight_ends_local, "
+                    "and nautical_twilight_ends_local for fainter satellites), and until when in the morning (civil_dawn_local). If the user asks about one satellite, "
+                    "also give its next visible pass from next_passes with visible_only=true.")}
+    if float(np.max(alt)) < -0.833: res["polar_night"] = "The Sun does not rise here on this date (polar night); say so."
+    if ev[-6.0] is None:
+        res["note"] = ("The Sun does not get 6° below the horizon here on this night, so the sky never gets dark enough to see satellites by eye; say so."
+                       if float(np.min(alt)) > -6 else "The Sun stays more than 6° below the horizon here all day: it is dark enough the whole time; say so.")
+    return res, "sunset %s, dark enough from %s" % ((res["sunset_local"] or "none")[-9:].strip(), (res["civil_twilight_ends_local"] or "never")[-9:].strip())
 
 
 def t_highlight(ctx, cat, norads: list, label: str = ""):
@@ -1226,6 +1288,14 @@ def t_show_pass(ctx, cat, norad: int, pass_index: int = 0, rises_local: str = ""
         cands = [q for q in ctx.__dict__.get("pass_hist", {}).get(int(norad), [])
                  if ctx.local(q["aos"]) == want or (hm and hm.group(0).zfill(5) in ctx.local(q["aos"]) and (not day or day.group(0) in ctx.local(q["aos"])))]
         if cands: p = min(cands, key=lambda q: q["aos"].tt)
+    return _draw_pass(ctx, cat, i, p)
+
+
+def _draw_pass(ctx, cat, i, p):
+    """Draw this pass (one show_pass action, replacing any earlier one) and describe it for the model."""
+    norad = int(cat.rows[i]["NORAD_CAT_ID"])
+    _detail(ctx, cat, i, p)
+    ctx.actions[:] = [a for a in ctx.actions if a.get("type") != "show_pass"]
     ctx.actions.append({"type": "show_pass", "norad": int(norad), "name": cat.rows[i]["OBJECT_NAME"], "aos": p["aos"].utc_iso(), "tca": p["tca"].utc_iso(),
                         "los": p["los"].utc_iso(), "max_el": round(p["max_el"], 1), "track": _track(ctx, cat, i, p),
                         "elements": _elements(cat.rows[i])})
@@ -1257,6 +1327,8 @@ TOOLS = {
     "brightest_now": (t_brightest_now, "The satellites bright enough to see by eye right now (or at a time) over the observer, brightest first, with estimated magnitudes. Use for 'what can I see now', 'brightest satellite', 'is anything visible'.",
         {"min_elevation_deg": {"type": "number"}, "limit": {"type": "integer"},
          "offset_minutes": {"type": "number", "description": "minutes after the app clock"}, "time": {"type": "string", "description": "ISO local time of the observer without offset"}}, []),
+    "sun_times": (t_sun_times, "Sunset, the ends of civil, nautical and astronomical twilight, dawn and sunrise at the observer: when the sky is dark enough to see satellites by eye.",
+        {"date": {"type": "string", "description": "local date of the evening, YYYY-MM-DD; default = tonight (before noon: the night now ending and this morning's dawn)"}}, []),
     "highlight": (t_highlight, "Mark up to 40 satellites on the globe in the headset with a label.",
         {"norads": {"type": "array", "items": {"type": "integer"}}, "label": {"type": "string"}}, ["norads"]),
     "filter_groups": (t_filter_groups, "Show only these constellations on the globe (empty list = all). gps = only the US GPS satellites; gnss = Galileo, GLONASS, BeiDou and QZSS.",
@@ -1299,7 +1371,7 @@ Rules:
 - When next_passes returns no pass but a note about lower passes below the threshold, say there is no pass higher than that threshold (and give the lower ones if they matter); say a satellite never rises above the horizon only when the note says its orbit never rises there.
 - When you list passes, use next_passes' as_list text; give every pass in it.
 - For "is Starlink (or GPS, OneWeb, any group, or anything) visible tonight" or the brightest satellite tonight, call brightest_now once with no time: for a tonight question it checks the evening twilight, the middle of the night and the morning twilight itself (night_checks). Give, for each moment it checked, how many of that group visible_by_group counts then (and how many more sunlit_but_too_faint_by_group counts), naming the brightest. Never state a count a tool did not return, and never answer a "tonight" question from a single check of right now.
-- "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00. Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
+- "Tonight" means start today 17:00 local (or now, if later); "tomorrow evening" means tomorrow 17:00; "tomorrow morning" means tomorrow 04:00 (asked between midnight and 05:00 local, the morning about to start: follow asked_window_note). Never offer a daylight pass or a pass outside the asked time as the answer; say there is none in that time and give the next visible one after it.
 - Every pass has its own rise and set times: never join the rise of one pass and the set of another into one time range. For several passes on one day, give each pass's own times, or the count and the first one ("3 passes tomorrow, the first 08:12-08:18").
 - Say why a pass is not visible only as its not_visible_because says (shadow, bright sky, too low, too faint); never guess a reason.
 - A visible pass can be lit only part of the way: say the visible times (visible_from_local to visible_until_local) and the magnitude at its brightest, not "at the peak", and if shadow_note is set, say it as given (when the satellite appears coming out of Earth's shadow, or vanishes going into it); never say more about the shadow than shadow_note does. If low_pass is set, say it stays low and needs a clear horizon.
@@ -1317,6 +1389,7 @@ Rules:
 - Naked-eye visible means sunlit against a dark sky and bright enough: the estimated magnitude at its brightest visible moment beats the eye's limit for that sky (5.5 in full darkness, 4.0 in nautical twilight). Lower magnitude = brighter. When you give a visible pass, say its estimated magnitude ("about magnitude 2"). If a pass has too_faint_to_see, say the satellite is too faint to see without a telescope; never call it visible.
 - The eye limits assume a dark site. Whenever you call something visible that a tool marks dark_sky_needed or faint_needs_dark_sky (estimated magnitude above 3.5, a larger number), say it is faint and needs a dark sky away from city lights. Never say that about a brighter object (magnitude 3.5 or less, such as 2.0 or -1.5).
 - "What is <name>? Can I see it right now?" is the headset's look-to-ask question about the selected satellite: call get_state with the selected NORAD id only (it already gives sunlight, the eye's limit and the estimated magnitude at this moment) and do not search the catalogue for it. Say in a few words what it is, then yes or no with the estimated magnitude, elevation and direction, or why not.
+- For when it gets dark (enough to see satellites, or "to see it"), when the Sun sets or rises, or twilight, dusk or dawn times, call sun_times and give its times (when it is dark enough, and until when in the morning); for a satellite the user names or means by "it" (the last one asked about; with no earlier question, the ISS), also call next_passes with visible_only=true in the same turn and give its next visible pass.
 - For what can be seen "after sunset", "at dusk", "in twilight" or "when it gets dark", call brightest_now once with no time: it finds the sunset and checks the twilight window itself (after_sunset); answer from it.
 - For "what can I see now", "brightest satellite" or "is anything visible", call brightest_now (it already applies the brightness estimate); say the estimated magnitudes.
 - For "is anything bright (or visible) at <a time>", call brightest_now with that time. If its visible_count is above 0 the answer is Yes: start with Yes and name the brightest with magnitude, elevation and direction. Never contradict brightest_now: a satellite it lists is up and visible at that moment, so never also say it is not passing then.
@@ -1456,42 +1529,169 @@ def _dark_sky_check(ctx, answer):
     return answer.rstrip() + DARK_ADD[lang] % (num if lang == "en" else num.replace(".", ","))
 
 
-def _draw_described(ctx, cat, answer):
-    """Draw the pass the answer describes: the first clock time in the answer that falls inside a pass a tool returned.
-    The model no longer spends a round trip on show_pass, and the drawn pass always matches the words."""
+# Dates and clock times in an answer, in the languages the agent answers in (folded: lower case, accents dropped).
+_MONTHS = {"jan": 1, "ene": 1, "gen": 1, "feb": 2, "fev": 2, "mar": 3, "apr": 4, "avr": 4, "abr": 4, "may": 5, "mai": 5, "mag": 5,
+           "jun": 6, "juin": 6, "giu": 6, "jul": 7, "juil": 7, "lug": 7, "aug": 8, "aou": 8, "ago": 8, "sep": 9, "set": 9,
+           "oct": 10, "okt": 10, "ott": 10, "out": 10, "nov": 11, "dec": 12, "dez": 12, "dic": 12}
+_MON_RE = (r"(jan(?:uary|vier|uar|eiro)?|ene(?:ro)?|gen(?:naio)?|feb(?:ruary|ruar|braio|rero)?|fev(?:rier|ereiro)?|mar(?:ch|s|z|zo|co)?|"
+           r"apr(?:il|ile)?|avr(?:il)?|abr(?:il)?|may|mai|mag(?:gio)?|mayo|maio|juin|jun(?:e|i|io|ho)?|giu(?:gno)?|juil(?:let)?|jul(?:y|i|io|ho)?|"
+           r"lug(?:lio)?|aug(?:ust)?|aout|ago(?:sto)?|sept?(?:ember|tiembre|tembre)?|set(?:embro|tembre)?|o[ck]t(?:ober|obre|ubre)?|ott(?:obre)?|"
+           r"out(?:ubro)?|nov(?:ember|embre|embro)?|de[cz](?:ember|embre|iembre|embro)?|dic(?:iembre|embre)?)\.?")
+_WEEKDAYS = [("monday montag lundi lunes lunedi segunda", "mon"), ("tuesday dienstag mardi martes martedi terca", "tue tues"),
+             ("wednesday mittwoch mercredi miercoles mercoledi quarta", "wed"), ("thursday donnerstag jeudi jueves giovedi quinta", "thu thur thurs"),
+             ("friday freitag vendredi viernes venerdi sexta", "fri"), ("saturday samstag samedi sabado", "sat"),
+             ("sunday sonntag dimanche domingo domenica", "sun")]
+_REL = [(r"day after tomorrow|ubermorgen|apres-demain|apres demain|pasado manana|dopodomani|depois de amanha", 2),
+        (r"(?<!after )tomorrow|tmrw|(?<!heute )(?<!am )(?<!jeden )morgen(?! fruh)|morgen fruh|demain|(?<!la )(?<!por la )manana|domani|amanha", 1),
+        (r"today|tonight|this (?:morning|evening|afternoon)|heute|aujourd'hui|ce soir|cette nuit|ce matin|hoy|esta noche|esta manana|oggi|stasera|stanotte|hoje|esta noite", 0)]
+
+
+def _fold_chars(s):
+    """Lower case without accents, one character for one, so positions match the original text ("é" -> "e", "−" -> " ")."""
+    out = []
+    for c in s or "":
+        f = unicodedata.normalize("NFKD", c).encode("ascii", "ignore").decode().lower()
+        out.append(f[0] if f else (c if c == "°" else " "))
+    return "".join(out)
+
+
+def _answer_marks(ctx, answer):
+    """The dates and clock times an answer states, in order: ('date', pos, set of dates, sentence) and ('time', pos, minutes, sentence),
+    and a function giving the sentence number of a position."""
+    z = _zone(ctx)
+    now = datetime.fromisoformat(ctx.t.utc_iso().replace("Z", "+00:00")).astimezone(z)
+    today = now.date()
+    text = _fold_chars(answer)
+    bounds = [0] + [m.end() for m in re.finditer(r"[.!?;]\s+|\n", answer) if m.end() < len(answer) and (answer[m.end()].isupper() or answer[m.end()].isdigit() or m.group(0) == "\n")]
+    sent = lambda pos: sum(1 for b in bounds if b <= pos) - 1
+    marks = []
+    def md(day, mon):
+        try:
+            d = datetime(today.year, mon, day).date()
+        except ValueError:
+            return None
+        if (d - today).days < -180: d = d.replace(year=today.year + 1)
+        elif (d - today).days > 180: d = d.replace(year=today.year - 1)
+        return d
+    mon_of = lambda w: _MONTHS.get(w.rstrip(".")[:4], _MONTHS.get(w[:3], 0))
+    for m in re.finditer(r"(?<![\d:.,])(\d{1,2})(?!\d)(?:st|nd|rd|th|er|\.)?\s+(?:of\s+|de\s+)?" + _MON_RE + r"(?![a-z])", text):
+        d = md(int(m.group(1)), mon_of(m.group(2)))
+        if d: marks.append(("date", m.start(), {d}, sent(m.start())))
+    for m in re.finditer(r"(?<![a-z])" + _MON_RE + r"\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?(?![\d:.]\d)", text):
+        d = md(int(m.group(2)), mon_of(m.group(1)))
+        if d: marks.append(("date", m.start(), {d}, sent(m.start())))
+    near = [today + timedelta(days=k) for k in range(-3, 14)]
+    for wd, (full, short) in enumerate(_WEEKDAYS):
+        ds = {d for d in near if d.weekday() == wd}
+        for m in re.finditer(r"(?<![a-z])(%s)(?![a-z])" % "|".join(full.split()), text):
+            marks.append(("date", m.start(), ds, sent(m.start())))
+        # "Sun 13 Dec", "Thu, Dec 10": an abbreviation only next to a date, so "the Sun 6° below" is not Sunday
+        for m in re.finditer(r"(?<![a-z])(%s)\.?,?\s+(?=\d{1,2}(?![\d:°.,])|%s)" % ("|".join(short.split()), _MON_RE), text):
+            marks.append(("date", m.start(), ds, sent(m.start())))
+    for rx, add in _REL:
+        for m in re.finditer(r"(?<![a-z])(?:%s)(?![a-z])" % rx, text):
+            d = today + timedelta(days=add)
+            ds = {d}
+            if add == 0 and re.match(r"tonight|this evening|ce soir|cette nuit|esta noche|stasera|stanotte|esta noite", m.group(0)): ds.add(d + timedelta(days=1))
+            if add == 1 and now.hour < 5: ds.add(today)  # at 03:00 "tomorrow morning" can be the morning about to start
+            marks.append(("date", m.start(), ds, sent(m.start())))
+    for m in re.finditer(r"(?<![\d.,:])([01]?\d|2[0-3])[:h.]([0-5]\d)(?![\d°])(\s*([ap])\.?\s?m\b\.?)?", text):
+        h, mi = int(m.group(1)), int(m.group(2))
+        if m.group(4) == "p" and h < 12: h += 12
+        if m.group(4) == "a" and h == 12: h = 0
+        marks.append(("time", m.start(), h * 60 + mi, sent(m.start())))
+    for m in re.finditer(r"(?<![\d.,:])(1[0-2]|0?[1-9])\s*([ap])\.?\s?m\b", text):  # "7 am"
+        h = int(m.group(1)) % 12 + (12 if m.group(2) == "p" else 0)
+        marks.append(("time", m.start(), h * 60, sent(m.start())))
+    marks.sort(key=lambda x: x[1])
+    return marks, sent
+
+
+def _described_pass(ctx, cat, answer):
+    """The pass the answer describes: the first clock time it gives that falls inside a pass on the date it gives with that time,
+    looked up first among the passes the tools returned in this question, then among every pass of those satellites in the
+    days around (for a question about the pass right overhead: the highest pass the answer names). Returns (norad, pass) or None."""
+    if not answer: return None
     hist = ctx.__dict__.get("pass_hist") or {}
     cands = [(n, p) for n, ps in hist.items() for p in ps]
-    if not cands or not answer: return
+    norads = list(dict.fromkeys(list(hist) + list(ctx.passes)))
+    if not norads: return None
     z = _zone(ctx)
     loc = lambda t: datetime.fromisoformat(t.utc_iso().replace("Z", "+00:00")).astimezone(z)
-    days_said = {int(d) for d in re.findall(r"(?<![\d:.,°-])(\d{1,2})(?![\d:.,°])", answer)}
-    pick = None
-    for m in re.finditer(r"(?<![\d.,])([01]?\d|2[0-3])[:h.]([0-5]\d)(?![\d°])", answer):
-        hm = int(m.group(1)) * 60 + int(m.group(2))
-        hits = []
-        for n, p in cands:
+    marks, sent = _answer_marks(ctx, answer)
+    dates = [x for x in marks if x[0] == "date"]
+    times = [x for x in marks if x[0] == "time"]
+    els = [(float(m.group(1).replace(",", ".")), sent(m.start())) for m in re.finditer(r"(\d{1,2}(?:[.,]\d)?)\s*°", answer)]
+    wide = []
+    def wider():
+        if not wide:
+            t0 = ts.tt_jd(ctx.t.tt - 1.5)
+            for n in norads:
+                i = cat.by_norad.get(int(n))
+                if i is not None: wide.extend((n, p) for p in _all_passes(ctx, cat, i, t0, 12.0))
+        return wide
+    def date_for(tm):
+        same = [d for d in dates if d[3] == tm[3]]
+        before = [d for d in same if d[1] < tm[1]]
+        if before: return before[-1][2]
+        after = [d for d in same if d[1] > tm[1]]
+        if after: return after[0][2]
+        earlier = [d for d in dates if d[1] < tm[1]]
+        return earlier[-1][2] if earlier else None
+    def hits(pool, hm, ds):
+        out = []
+        for n, p in pool:
             a, b = loc(p["aos"]), loc(p["los"])
-            for d in {a.date(), b.date()}:
+            for d in (ds if ds is not None else {a.date(), b.date()}):
                 x = datetime(d.year, d.month, d.day, hm // 60, hm % 60, tzinfo=z)
-                if a - timedelta(minutes=1) <= x <= b + timedelta(minutes=1): hits.append((n, p, d)); break
-        if hits:
-            dated = [h for h in hits if h[2].day in days_said]
-            pick = min(dated or hits, key=lambda h: h[1]["aos"].tt)
-            break
+                if a - timedelta(minutes=1) <= x <= b + timedelta(minutes=1): out.append((n, p)); break
+        return out
+    def best(hs, tm):  # the peak elevation the answer gives in the same sentence ("peaks at 87°") settles a tie, then the earliest
+        said = [e for e, s in els if s == tm[3]]
+        return min(hs, key=lambda h: (0 if any(abs(h[1]["max_el"] - e) <= 1.0 for e in said) else 1, h[1]["aos"].tt))
+    named = []
+    for tm in times:  # every time in the answer that is part of a pass on its date, in the order the answer gives them
+        ds = date_for(tm)
+        for pool in ((cands, wider) if ds is not None else (cands,)):
+            hs = hits(pool if isinstance(pool, list) else pool(), tm[2], ds)
+            if hs:
+                named.append(best(hs, tm)); break
+    if not named:
+        for tm in times:  # no date matched: the time alone, among the passes the tools returned
+            hs = hits(cands, tm[2], None)
+            if hs: named.append(best(hs, tm)); break
+    if not named: return None
+    if re.search(r"right over|directly over|straight up|overhead|over my head|highest", ctx.question or "", re.I) and not TONIGHT_Q.search(ctx.question or ""):
+        return max(named, key=lambda h: h[1]["max_el"])  # the answer names several: the one it recommends is the highest
+    return named[0]
+
+
+def _draw_described(ctx, cat, answer):
+    """The server-side check: the drawn pass must be the pass the answer describes (same satellite, same rise time).
+    Finds that pass from the answer's own dates and clock times, and draws it in place of whatever was drawn.
+    The model no longer spends a round trip on show_pass, and the drawn pass always matches the words."""
+    if not answer: return
+    pick = _described_pass(ctx, cat, answer)
     shown = [a for a in ctx.actions if a.get("type") == "show_pass"]
     if pick is None:
         if shown or not ctx.passes: return
         n = next(reversed(ctx.passes))  # nothing in the words to match: draw the first pass of the last search, as before
         if not ctx.passes[n]: return
-        pick = (n, ctx.passes[n][0], None)
-    n, p = pick[0], pick[1]
-    if shown and shown[-1]["norad"] == n and shown[-1]["aos"] == p["aos"].utc_iso(): return
-    ctx.actions[:] = [a for a in ctx.actions if a.get("type") != "show_pass"]
+        pick = (n, ctx.passes[n][0])
+    n, p = int(pick[0]), pick[1]
+    if shown and shown[-1]["norad"] == n and shown[-1]["aos"] == p["aos"].utc_iso() and len(shown) == 1:
+        ctx.__dict__["draw_check"] = "drawn pass matches the answer"
+        return
+    i = cat.by_norad.get(n)
+    if i is None: return
+    _remember(ctx, n, [p])
     t0 = time.perf_counter()
     try:
-        _, summary = t_show_pass(ctx, cat, n, rises_local=ctx.local(p["aos"]))
+        _, summary = _draw_pass(ctx, cat, i, p)
     except Exception as e:
         summary = "error: " + str(e)[:80]
+    ctx.__dict__["draw_check"] = ("corrected: the drawn pass was %s, the answer describes %s" % (
+        (shown[-1]["norad"], shown[-1]["aos"]) if shown else "none", (n, p["aos"].utc_iso())))
     ctx.steps.append({"tool": "show_pass", "args": json.dumps({"norad": n, "rises_local": ctx.local(p["aos"])}, separators=(",", ":")),
                       "summary": summary + " (the pass the answer describes)", "ms": int((time.perf_counter() - t0) * 1000)})
 
