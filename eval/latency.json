@@ -1,0 +1,129 @@
+{
+ "date_utc": "2026-12-08",
+ "url": "https://hk-pico-space-program.fly.dev",
+ "method": "POST /api/ask wall time measured from the client (Helsinki box or the same home connection over a SOCKS proxy), machine warmed by /api/health first so cold start is excluded. 10 fixed questions one after another (ISS from here, by eye now, Sao Paulo tomorrow, Christmas Eve, Tiangong tonight, overhead now, every GPS satellite, Hubble over Tokyo, Narnia, after sunset), then 5 other questions sent at once. Percentiles by linear interpolation. Script: /tmp/pico/lat.py at measurement time (not in repo); per-question times and answers were kept outside the repo.",
+ "before": {
+  "measured_utc": "2026-12-08T16:35:47Z",
+  "code": "3cafe9f",
+  "sequential": {
+   "p50_s": 6.96,
+   "p95_s": 30.71,
+   "max_s": 48.02,
+   "n": 10
+  },
+  "concurrent5": {
+   "p50_s": 16.17,
+   "p95_s": 46.93,
+   "max_s": 49.27,
+   "n": 5
+  }
+ },
+ "after": {
+  "measured_utc": "2026-12-08T17:25:03Z",
+  "code": "this commit (final deploy)",
+  "sequential": {
+   "p50_s": 5.77,
+   "p95_s": 23.64,
+   "max_s": 37.51,
+   "n": 10
+  },
+  "concurrent5": {
+   "p50_s": 5.14,
+   "p95_s": 6.28,
+   "max_s": 6.37,
+   "n": 5
+  }
+ },
+ "after_all_runs_deploy2_and_final": {
+  "runs": 3,
+  "measured_utc": [
+   "2026-12-08T17:17:09Z",
+   "2026-12-08T17:21:16Z",
+   "2026-12-08T17:25:03Z"
+  ],
+  "sequential": {
+   "n": 30,
+   "p50_s": 5.29,
+   "p95_s": 32.62,
+   "max_s": 51.85
+  },
+  "concurrent5": {
+   "n": 15,
+   "p50_s": 5.68,
+   "p95_s": 11.27,
+   "max_s": 20.78
+  }
+ },
+ "after_runs": {
+  "deploy1": {
+   "measured_utc": "2026-12-08T17:00:17Z",
+   "sequential": {
+    "p50_s": 5.5,
+    "p95_s": 17.68,
+    "max_s": 23.62,
+    "n": 10
+   },
+   "concurrent5": {
+    "p50_s": 5.39,
+    "p95_s": 8.46,
+    "max_s": 8.53,
+    "n": 5
+   }
+  },
+  "deploy2a": {
+   "measured_utc": "2026-12-08T17:17:09Z",
+   "sequential": {
+    "p50_s": 6.33,
+    "p95_s": 25.18,
+    "max_s": 26.65,
+    "n": 10
+   },
+   "concurrent5": {
+    "p50_s": 5.73,
+    "p95_s": 18.06,
+    "max_s": 20.78,
+    "n": 5
+   }
+  },
+  "deploy2b": {
+   "measured_utc": "2026-12-08T17:21:16Z",
+   "sequential": {
+    "p50_s": 4.93,
+    "p95_s": 32.67,
+    "max_s": 51.85,
+    "n": 10
+   },
+   "concurrent5": {
+    "p50_s": 5.68,
+    "p95_s": 5.79,
+    "max_s": 5.81,
+    "n": 5
+   }
+  },
+  "final": {
+   "measured_utc": "2026-12-08T17:25:03Z",
+   "sequential": {
+    "p50_s": 5.77,
+    "p95_s": 23.64,
+    "max_s": 37.51,
+    "n": 10
+   },
+   "concurrent5": {
+    "p50_s": 5.14,
+    "p95_s": 6.28,
+    "max_s": 6.37,
+    "n": 5
+   }
+  }
+ },
+ "causes": [
+  "Each answer took 3-5 model round trips in series (1-4 s each): a search_catalog for well-known satellites, set_observer then the real call in a later turn, a separate show_pass turn, and three guessed brightest_now times for 'tonight'. Tools themselves take under 1 s.",
+  "The model relay allows 30 calls a minute per token; 5 questions at once queued behind it (concurrent p50 16 s before).",
+  "Now and then a model call hangs; with a 60 s client timeout and no retry this gave 30-90 s answers and some 502s."
+ ],
+ "fixes": [
+  "Known NORAD ids in the prompt (ISS, Tiangong, Hubble); independent tools called in the same turn; the pass the answer describes is drawn by the server, so no show_pass turn; 'tonight' and 'after sunset' sampling done inside brightest_now in one call.",
+  "15 s model timeout, retry with backoff on timeouts and 5xx, and a hedged second request when a call has not answered after 6 s."
+ ],
+ "remaining": "The sequential p95 is set by one or two slow model responses per run (single calls of 7-17 s even after a hedged resend, upstream variance), and sustained load above about 8 questions a minute still queues behind the relay's 30 calls a minute per token, which is shared infrastructure and was not changed."
+}
